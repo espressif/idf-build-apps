@@ -538,7 +538,11 @@ class TestFailOnLogRegex:
 
         BuildArguments()
 
-        assert App.LOG_ERROR_WARNING_REGEX.pattern == r'(?:error|warning):'
+        assert App.LOG_ERROR_WARNING_REGEX.pattern == (
+            r'(?:error|warning):'
+            r'|^CMake (?:Deprecation |Internal )?(?:Warning|Error)(?: \([\w -]+\))?'
+            r'(?: at .+:(?:\d+|DEFERRED)(?: \(\w+\))?| in .+)?:$'
+        )
 
     def test_func_with_str(self, monkeypatch):
         monkeypatch.setattr(App, 'LOG_ERROR_WARNING_REGEX', App.LOG_ERROR_WARNING_REGEX)
