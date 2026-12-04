@@ -86,8 +86,17 @@ class App(BaseModel):
 
     # could be assigned later, used for filtering out apps by supported_targets
     MANIFEST: t.ClassVar[t.Optional[Manifest]] = None
-    # This RE will match GCC errors and many other fatal build errors and warnings as well
-    LOG_ERROR_WARNING_REGEX: t.ClassVar[t.Pattern] = re.compile(r'(?:error|warning):', re.MULTILINE | re.IGNORECASE)
+    # This RE will match GCC errors and many other fatal build errors and warnings as well.
+    # CMake puts a category or a location between the keyword and the colon, for example
+    # "CMake Warning (dev) at CMakeLists.txt:5 (message):", so its headers need their own alternative.
+    # That alternative follows the whole header up to the colon ending the line, because
+    # message(NOTICE) can print any text starting with "CMake Warning" on a build that succeeds.
+    LOG_ERROR_WARNING_REGEX: t.ClassVar[t.Pattern] = re.compile(
+        r'(?:error|warning):'
+        r'|^CMake (?:Deprecation |Internal )?(?:Warning|Error)(?: \([\w -]+\))?'
+        r'(?: at .+:(?:\d+|DEFERRED)(?: \(\w+\))?| in .+)?:$',
+        re.MULTILINE | re.IGNORECASE,
+    )
     # Log this many trailing lines from a failed build log, also
     LOG_DEBUG_LINES: t.ClassVar[int] = 25
     # IGNORE_WARNING_REGEX is a regex for warnings to be ignored. Could be assigned later
