@@ -86,12 +86,14 @@ class TestBuild:
 
         assert app.build_status == build_status
 
-    def test_build_without_modified_components_but_ignored_app_dependency_check(self):
+    def test_build_without_modified_components_but_ignored_app_dependency_check(self, tmp_path):
         test_dir = os.path.join(IDF_PATH, 'examples', 'get-started', 'hello_world')
+        (tmp_path / 'foo.c').touch()
 
         apps = find_apps(
             test_dir,
             'esp32',
+            work_dir=str(tmp_path / 'test'),
             modified_components=[],
             modified_files=['foo.c'],
             ignore_app_dependencies_filepatterns=['foo.c'],
