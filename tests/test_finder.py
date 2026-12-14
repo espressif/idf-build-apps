@@ -89,10 +89,10 @@ examples/get-started:
         assert find_apps(str(test_dir), 'esp32', recursive=True, manifest_files=str(yaml_file))
         assert f'Folder "{test_dir}/examples/get-started" does not exist' in capsys.readouterr().err
 
-    def test_manifest_rootpath_specified(self, capsys):
+    def test_manifest_rootpath_specified(self, tmp_path, capsys):
         test_dir = Path(IDF_PATH) / 'examples' / 'get-started'
 
-        yaml_file = test_dir / 'test.yml'
+        yaml_file = tmp_path / 'test.yml'
         yaml_file.write_text(
             """
 get-started:
@@ -134,12 +134,12 @@ get-started:
         assert not filtered_apps
         assert filtered_apps != apps
 
-    def test_keyword_idf_version(self):
+    def test_keyword_idf_version(self, tmp_path):
         test_dir = Path(IDF_PATH) / 'examples' / 'get-started'
         apps = find_apps(str(test_dir), 'esp32', recursive=True)
         assert apps
 
-        yaml_file = test_dir / 'test.yml'
+        yaml_file = tmp_path / 'test.yml'
         yaml_file.write_text(
             """
 examples/get-started:
@@ -886,7 +886,7 @@ def test_find_apps_with_exclude(tmp_path, exclude_list, apps_count):
     # or with absolute_path
     exclude_list = [os.path.abspath(x) for x in exclude_list]
     tmp_path = os.path.abspath(tmp_path)
-    os.chdir(tempfile.tempdir)
+    os.chdir(tempfile.gettempdir())
     apps = find_apps(str(tmp_path), 'esp32', recursive=True, exclude_list=exclude_list)
     assert len(apps) == apps_count
 
@@ -1008,3 +1008,4 @@ class ExtraPathTestApp(App):
         finally:
             # Restore original sys.path
             sys.path[:] = original_path
+            sys.modules.pop('extra_path_test_module', None)

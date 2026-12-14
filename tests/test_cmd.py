@@ -85,7 +85,17 @@ foo:
         encoding='utf8',
     )
     subprocess.run(
-        ['idf-build-apps', 'dump-manifest-sha', '--manifest-files', 'test.yml', '--output', 'test.sha1'], check=True
+        [
+            sys.executable,
+            '-m',
+            'idf_build_apps',
+            'dump-manifest-sha',
+            '--manifest-files',
+            'test.yml',
+            '--output',
+            'test.sha1',
+        ],
+        check=True,
     )
 
     os.remove('.idf_build_apps.toml')
@@ -99,7 +109,17 @@ foo:
         encoding='utf8',
     )
     subprocess.run(
-        ['idf-build-apps', 'dump-manifest-sha', '--manifest-files', 'test2.yml', '--output', 'test2.sha1'], check=True
+        [
+            sys.executable,
+            '-m',
+            'idf_build_apps',
+            'dump-manifest-sha',
+            '--manifest-files',
+            'test2.yml',
+            '--output',
+            'test2.sha1',
+        ],
+        check=True,
     )
     with open('test.sha1') as f1, open('test2.sha1') as f2:
         assert f1.read() == f2.read()
