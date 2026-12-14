@@ -158,7 +158,7 @@ jobs:
           persist-credentials: false
       - uses: espressif/idf-ci/.github/actions/aggregate-pytest-coverage@main
         with:
-          expected-shards: >-
-            test-results-idf-master
-            test-results-linux-3.10
-            test-results-linux-3.15
+          shards: |
+            idf-master: ESP-IDF master
+            linux-3.10: Linux 3.10
+            linux-3.15: Linux 3.15
