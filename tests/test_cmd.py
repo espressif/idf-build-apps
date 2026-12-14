@@ -48,11 +48,7 @@ foobar:
     try:
         with monkeypatch.context() as m:
             m.setattr(sys, 'argv', ['idf-build-apps', 'dump-manifest-sha', *args])
-
-            if not expected_error:
-                main()
-            else:
-                main()
+            main()
     except SystemExit as e:
         if isinstance(e, InvalidCommand):
             actual_error = e.args[0]
@@ -89,7 +85,17 @@ foo:
         encoding='utf8',
     )
     subprocess.run(
-        ['idf-build-apps', 'dump-manifest-sha', '--manifest-files', 'test.yml', '--output', 'test.sha1'], check=True
+        [
+            sys.executable,
+            '-m',
+            'idf_build_apps',
+            'dump-manifest-sha',
+            '--manifest-files',
+            'test.yml',
+            '--output',
+            'test.sha1',
+        ],
+        check=True,
     )
 
     os.remove('.idf_build_apps.toml')
@@ -103,7 +109,17 @@ foo:
         encoding='utf8',
     )
     subprocess.run(
-        ['idf-build-apps', 'dump-manifest-sha', '--manifest-files', 'test2.yml', '--output', 'test2.sha1'], check=True
+        [
+            sys.executable,
+            '-m',
+            'idf_build_apps',
+            'dump-manifest-sha',
+            '--manifest-files',
+            'test2.yml',
+            '--output',
+            'test2.sha1',
+        ],
+        check=True,
     )
     with open('test.sha1') as f1, open('test2.sha1') as f2:
         assert f1.read() == f2.read()
@@ -129,7 +145,7 @@ bar:
                 ['idf-build-apps', 'find', '--manifest-filepatterns', '**.whatever', '**/manifest.yml', '-vv'],
             )
             main()
-        assert e.retcode == 0
+    assert e.value.code == 0
 
     _, err = capsys.readouterr()
     assert f'Loading manifest file {os.path.join(tmp_path, "manifest.yml")}' in err

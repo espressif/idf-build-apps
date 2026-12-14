@@ -8,7 +8,9 @@ on:
   pull_request:
     paths:
       - "idf_build_apps/**"
-      - ".github/workflows/test-build-idf-apps.yml"
+      - "tests/**"
+      - "pyproject.toml"
+      - ".github/workflows/test-python-package.yml"
   push:
     branches:
       - main

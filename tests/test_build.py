@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from copy import deepcopy
 from pathlib import Path
 from typing import Literal
@@ -73,10 +74,10 @@ class TestBuild:
             ),
         ],
     )
-    def test_build_with_modified_files(self, modified_files, build_status):
+    def test_build_with_modified_files(self, tmp_path, modified_files, build_status):
         test_dir = os.path.join(IDF_PATH, 'examples', 'get-started', 'hello_world')
 
-        app = CMakeApp(test_dir, 'esp32')
+        app = CMakeApp(test_dir, 'esp32', work_dir=str(tmp_path / 'test'))
         app.build(
             modified_components=[],
             modified_files=modified_files,
@@ -85,16 +86,19 @@ class TestBuild:
 
         assert app.build_status == build_status
 
-    def test_build_without_modified_components_but_ignored_app_dependency_check(self):
+    def test_build_without_modified_components_but_ignored_app_dependency_check(self, tmp_path):
         test_dir = os.path.join(IDF_PATH, 'examples', 'get-started', 'hello_world')
+        (tmp_path / 'foo.c').touch()
 
         apps = find_apps(
             test_dir,
             'esp32',
+            work_dir=str(tmp_path / 'test'),
             modified_components=[],
             modified_files=['foo.c'],
             ignore_app_dependencies_filepatterns=['foo.c'],
         )
+        assert apps
 
         for app in apps:
             app.build()
@@ -104,10 +108,10 @@ class TestBuild:
         test_dir = os.path.join(IDF_PATH, 'examples', 'get-started', 'hello_world')
 
         apps = [
-            CMakeApp(test_dir, 'esp32', build_dir='build_1'),
-            CMakeApp(test_dir, 'esp32', build_dir='build_2'),
-            CMakeApp(test_dir, 'esp32', build_dir='build_3'),
-            CMakeApp(test_dir, 'esp32', build_dir='build_4'),
+            CMakeApp(test_dir, 'esp32', work_dir=str(tmp_path / 'test_1'), build_dir='build_1'),
+            CMakeApp(test_dir, 'esp32', work_dir=str(tmp_path / 'test_2'), build_dir='build_2'),
+            CMakeApp(test_dir, 'esp32', work_dir=str(tmp_path / 'test_3'), build_dir='build_3'),
+            CMakeApp(test_dir, 'esp32', work_dir=str(tmp_path / 'test_4'), build_dir='build_4'),
         ]
         apps[2].build_status = BuildStatus.DISABLED
         apps[3].build_status = BuildStatus.SKIPPED
@@ -209,7 +213,6 @@ class TestBuild:
 
         app = CMakeApp(path, 'esp32', work_dir=str(tmp_path / 'test'), size_json_filename='size.json')
         app.build()
-        app.write_size_json()
 
         assert app.build_status == BuildStatus.SUCCESS
         assert os.path.exists(app.size_json_path)
@@ -237,7 +240,6 @@ class TestBuild:
             size_json_extra_args=['--files'],
         )
         app.build()
-        app.write_size_json()
 
         assert app.build_status == BuildStatus.SUCCESS
         assert os.path.exists(app.size_json_path)
@@ -261,7 +263,6 @@ class TestBuild:
 
         app = CMakeApp(path, 'esp32', work_dir=str(tmp_path / 'test'), size_json_filename='size.json')
         app.build()
-        app.write_size_json()
 
         build_apps([app], junitxml='test.xml')
 
@@ -281,6 +282,10 @@ class TestBuild:
 class CustomClassApp(App):
     build_system: Literal['custom_class'] = 'custom_class'  # type: ignore
 
+    @property
+    def supported_targets(self) -> list[str]:
+        return ['esp32']
+
     def build(self, *args, **kwargs):
         # For testing, we'll just create a dummy build directory
         if not self.dry_run:
@@ -295,7 +300,6 @@ class CustomClassApp(App):
         return True
 
 
-@pytest.mark.skipif(not shutil.which('idf.py'), reason='idf.py not found')
 class TestBuildWithCustomApp:
     custom_app_code = """
 from idf_build_apps import App
@@ -305,6 +309,10 @@ from typing import Literal
 
 class CustomApp(App):
     build_system: Literal['custom'] = 'custom'
+
+    @property
+    def supported_targets(self):
+        return ['esp32']
 
     def build(self, *args, **kwargs):
         # For testing, we'll just create a dummy build directory
@@ -341,7 +349,9 @@ class CustomApp(App):
     def test_custom_app_cli(self, tmp_path):
         subprocess.run(
             [
-                'idf-build-apps',
+                sys.executable,
+                '-m',
+                'idf_build_apps',
                 'build',
                 '-p',
                 'test_app',

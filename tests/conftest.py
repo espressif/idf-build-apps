@@ -7,18 +7,29 @@ import pytest
 import idf_build_apps
 from idf_build_apps import App
 from idf_build_apps import setup_logging
+from idf_build_apps.args import FindBuildArguments
 from idf_build_apps.args import apply_config_file
 from idf_build_apps.manifest.manifest import FolderRule
+from idf_build_apps.manifest.manifest import Manifest
 from idf_build_apps.manifest.manifest import reset_default_build_targets
+
+_DEFAULT_LOG_ERROR_WARNING_REGEX = App.LOG_ERROR_WARNING_REGEX
+_DEFAULT_KNOWN_APP_CLASSES = dict(FindBuildArguments._KNOWN_APP_CLASSES)
 
 
 @pytest.fixture(autouse=True)
-def clean_cls_attr(tmp_path):
+def clean_cls_attr(tmp_path, monkeypatch):
     App.MANIFEST = None
+    App.IGNORE_WARNS_REGEXES = []
+    App.LOG_ERROR_WARNING_REGEX = _DEFAULT_LOG_ERROR_WARNING_REGEX
+    Manifest.CHECK_MANIFEST_RULES = False
+    FindBuildArguments._KNOWN_APP_CLASSES.clear()
+    FindBuildArguments._KNOWN_APP_CLASSES.update(_DEFAULT_KNOWN_APP_CLASSES)
+    FindBuildArguments._LOADED_MODULE_APPS.clear()
     reset_default_build_targets()
     idf_build_apps.SESSION_ARGS.clean()
     apply_config_file(reset=True)
-    os.chdir(tmp_path)
+    monkeypatch.chdir(tmp_path)
 
 
 @pytest.fixture(autouse=True)
