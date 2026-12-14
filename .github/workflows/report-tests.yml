@@ -1,8 +1,8 @@
-name: PR Test Summary
+name: PR Test Report
 on:
   workflow_run:
     workflows:
-      - Test Python Package
+      - Python Tests
     types:
       - completed
 
@@ -37,7 +37,7 @@ jobs:
         with:
           run_id: ${{ github.event.workflow_run.id }}
           name_is_regexp: true
-          name: '^test-results-(idf-master|linux-3\.(10|15)|coverage-summary)$'
+          name: '^test-results-[a-zA-Z0-9._-]+$'
           path: ${{ runner.temp }}/test-results
           if_no_artifact_found: ignore
 
@@ -54,13 +54,23 @@ jobs:
               if [ -f "$summary/complete.txt" ]; then title=Total; fi
               printf '%s, %s\n' "$title" "$summary/coverage-total.xml"
             fi
-            for shard in idf-master linux-3.10 linux-3.15; do
-              dir="$root/test-results-$shard"
-              if [ -f "$dir/coverage-$shard.xml" ] && [ -f "$dir/pytest-$shard.xml" ]; then
-                title="Linux ${shard#linux-}"
-                if [ "$shard" = idf-master ]; then title='ESP-IDF master'; fi
-                printf '%s, %s, %s\n' "$title" "$dir/coverage-$shard.xml" "$dir/pytest-$shard.xml"
-              fi
+            for dir in "$root"/test-results-*; do
+              shard=${dir##*/test-results-}
+              if [[ ! "$shard" =~ ^[a-zA-Z0-9._-]+$ ]]; then continue; fi
+              if [ ! -f "$dir/coverage-$shard.xml" ] || [ ! -f "$dir/pytest-$shard.xml" ]; then continue; fi
+              case "$shard" in
+                linux-*) title="Linux ${shard#linux-}" ;;
+                windows-*) title="Windows ${shard#windows-}" ;;
+                hardware-*)
+                  hardware=${shard#hardware-}
+                  title="Hardware ${hardware%-*} (Python ${hardware##*-})"
+                  ;;
+                idf-master) title='ESP-IDF master' ;;
+                qemu) title='QEMU' ;;
+                espemu) title='ESP-EMU' ;;
+                *) title="$shard" ;;
+              esac
+              printf '%s, %s, %s\n' "$title" "$dir/coverage-$shard.xml" "$dir/pytest-$shard.xml"
             done
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
