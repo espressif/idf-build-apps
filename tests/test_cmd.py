@@ -48,11 +48,7 @@ foobar:
     try:
         with monkeypatch.context() as m:
             m.setattr(sys, 'argv', ['idf-build-apps', 'dump-manifest-sha', *args])
-
-            if not expected_error:
-                main()
-            else:
-                main()
+            main()
     except SystemExit as e:
         if isinstance(e, InvalidCommand):
             actual_error = e.args[0]
@@ -129,7 +125,7 @@ bar:
                 ['idf-build-apps', 'find', '--manifest-filepatterns', '**.whatever', '**/manifest.yml', '-vv'],
             )
             main()
-        assert e.retcode == 0
+    assert e.value.code == 0
 
     _, err = capsys.readouterr()
     assert f'Loading manifest file {os.path.join(tmp_path, "manifest.yml")}' in err

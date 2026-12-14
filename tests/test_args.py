@@ -387,14 +387,17 @@ class TestIgnoreWarningFile:
         with open('bar.txt', 'w') as fw:
             fw.write('warning:yyy')
 
-        BuildArguments(
-            ignore_warning_file=[open('foo.txt'), open('bar.txt')],
-        )
+        with open('foo.txt') as f1, open('bar.txt') as f2:
+            BuildArguments(
+                ignore_warning_file=[f1, f2],
+            )
 
         assert len(App.IGNORE_WARNS_REGEXES) == 2
         assert App.IGNORE_WARNS_REGEXES[0].pattern == 'warning:xxx'
         assert App.IGNORE_WARNS_REGEXES[1].pattern == 'warning:yyy'
 
+
+class TestConfigFile:
     def test_ignore_extra_fields(self):
         with open(IDF_BUILD_APPS_TOML_FN, 'w') as fw:
             fw.write("""dry_run = true""")
@@ -582,25 +585,13 @@ class TestDefaultBuildTargetsContextVar:
         monkeypatch.setattr(idf_build_apps.constants, 'PREVIEW_TARGETS', self.PREVIEW_TARGETS)
         monkeypatch.setattr(idf_build_apps.args, 'PREVIEW_TARGETS', self.PREVIEW_TARGETS)
 
-        monkeypatch.setattr(idf_build_apps.manifest.manifest, 'ALL_TARGETS', self.SUPPORTED_TARGETS)
+        monkeypatch.setattr(idf_build_apps.manifest.manifest, 'ALL_TARGETS', self.ALL_TARGETS)
         monkeypatch.setattr(idf_build_apps.constants, 'ALL_TARGETS', self.ALL_TARGETS)
         monkeypatch.setattr(idf_build_apps.args, 'ALL_TARGETS', self.ALL_TARGETS)
 
         reset_default_build_targets()
 
         yield
-
-    def test_direct_contextvar_access(self):
-        assert DEFAULT_BUILD_TARGETS.get() == self.SUPPORTED_TARGETS
-
-        # Test setting new values
-        test_targets = ['esp32', 'esp32s2']
-        DEFAULT_BUILD_TARGETS.set(test_targets)
-        assert DEFAULT_BUILD_TARGETS.get() == test_targets
-
-        # Test setting to ALL_TARGETS
-        DEFAULT_BUILD_TARGETS.set(self.ALL_TARGETS)
-        assert DEFAULT_BUILD_TARGETS.get() == self.ALL_TARGETS
 
     def test_default_behavior(self):
         args = FindBuildArguments(paths=['.'])

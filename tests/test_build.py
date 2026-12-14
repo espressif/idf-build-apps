@@ -95,6 +95,7 @@ class TestBuild:
             modified_files=['foo.c'],
             ignore_app_dependencies_filepatterns=['foo.c'],
         )
+        assert apps
 
         for app in apps:
             app.build()
@@ -209,7 +210,6 @@ class TestBuild:
 
         app = CMakeApp(path, 'esp32', work_dir=str(tmp_path / 'test'), size_json_filename='size.json')
         app.build()
-        app.write_size_json()
 
         assert app.build_status == BuildStatus.SUCCESS
         assert os.path.exists(app.size_json_path)
@@ -237,7 +237,6 @@ class TestBuild:
             size_json_extra_args=['--files'],
         )
         app.build()
-        app.write_size_json()
 
         assert app.build_status == BuildStatus.SUCCESS
         assert os.path.exists(app.size_json_path)
@@ -261,7 +260,6 @@ class TestBuild:
 
         app = CMakeApp(path, 'esp32', work_dir=str(tmp_path / 'test'), size_json_filename='size.json')
         app.build()
-        app.write_size_json()
 
         build_apps([app], junitxml='test.xml')
 

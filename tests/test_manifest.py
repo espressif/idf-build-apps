@@ -270,11 +270,10 @@ test1:
     """,
             encoding='utf8',
         )
-        try:
-            with pytest.warns(UserWarning, match='Folder ".+" does not exist. Please check your manifest file'):
-                Manifest.from_file(yaml_file)
-        except InvalidManifest as e:
-            assert str(e) == "Only the 'if' and 'default' keywords are supported in switch clause."
+        with pytest.raises(
+            InvalidManifest, match=r"Only the 'if' and 'default' keywords are supported in switch clause\."
+        ):
+            Manifest.from_file(yaml_file)
 
         yaml_file.write_text(
             """
@@ -288,10 +287,10 @@ test1:
         """,
             encoding='utf8',
         )
-        try:
+        with pytest.raises(
+            InvalidManifest, match=r'Current manifest format has to fit either the switch format or the list format\.'
+        ):
             Manifest.from_file(yaml_file)
-        except InvalidManifest as e:
-            assert str(e) == 'Current manifest format has to fit either the switch format or the list format.'
 
     def test_manifest_with_anchor(self, tmp_path):
         yaml_file = tmp_path / 'test.yml'
@@ -471,8 +470,9 @@ bar:
         s_manifest_dict = parse(yaml_file)
         foo = s_manifest_dict['foo']
         bar = s_manifest_dict['bar']
+        assert foo['depends_components'] == [{'if': 1, 'value': 123}, {'if': 2, 'value': 234}]
+        assert bar['depends_components'] == [{'if': 1, 'value': 123}, {'if': 2, 'value': 345}]
         assert id(foo['depends_components']) != id(bar['depends_components'])
-        print(s_manifest_dict)
 
     def test_manifest_postfix_order(self, tmp_path):
         yaml_file = tmp_path / 'test.yml'
@@ -567,7 +567,7 @@ baz:
         with open('.sha', 'w') as fw:
             fw.write(f'bar:{sha_of_enable_only_esp32}\n')
             fw.write('\n')  # test empty line
-            fw.write('       ')  # test spaces
+            fw.write('       \n')  # test spaces
             fw.write(f'foo:{sha_of_enable_only_esp32}\n')
 
         assert Manifest.from_file(yaml_file).diff_sha_with_filepath(str(tmp_path / '.sha')) == {

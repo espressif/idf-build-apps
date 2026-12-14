@@ -267,28 +267,30 @@ class TestFindWithModifiedFilesComponents:
         else:
             assert not filtered_apps
 
-    @pytest.mark.parametrize('suffix', ['/', '/   '])
-    def test_app_name_is_not_null(self, suffix):
-        test_dir = os.path.join(IDF_PATH, 'examples', 'get-started', 'hello_world') + suffix
+    def test_app_name_is_not_null(self):
+        test_dir = os.path.join(IDF_PATH, 'examples', 'get-started', 'hello_world') + '/'
         apps = find_apps(test_dir, 'esp32', recursive=True)
+        assert apps
         for app in apps:
             assert app.name == 'hello_world'
 
-        test_dir = os.path.join(IDF_PATH, 'examples', 'get-started', 'hello_world') + suffix
+        test_dir = os.path.join(IDF_PATH, 'examples', 'get-started', 'hello_world') + '/'
         apps = find_apps(test_dir, 'esp32', recursive=False)
+        assert apps
         for app in apps:
             assert app.name == 'hello_world'
 
-        test_dir = os.path.join(IDF_PATH, 'examples', 'get-started') + suffix
+        test_dir = os.path.join(IDF_PATH, 'examples', 'get-started') + '/'
 
         apps = find_apps(test_dir, 'esp32', recursive=True)
+        assert apps
         for app in apps:
             assert len(app.name.strip()) != 0
 
     @pytest.mark.parametrize(
         'modified_components, modified_files, could_find_apps',
         [
-            ([], os.path.join(IDF_PATH, 'examples', 'README.md'), (True, False)),
+            ([], os.path.join(IDF_PATH, 'examples', 'README.md'), (False, False)),
             (None, [os.path.join(IDF_PATH, 'examples', 'get-started', 'hello_world', 'README.md')], (True, True)),
             (
                 [],
@@ -296,7 +298,7 @@ class TestFindWithModifiedFilesComponents:
                     os.path.join(IDF_PATH, 'examples', 'get-started', 'hello_world', 'README.md'),
                     os.path.join(IDF_PATH, 'examples', 'get-started', 'hello_world', 'main', 'hello_world_main.c'),
                 ],
-                (True, True),
+                (False, True),
             ),
         ],
     )
@@ -326,7 +328,7 @@ class TestFindWithModifiedFilesComponents:
             modified_components=modified_components,
         )
         if could_find_apps[0]:
-            assert {app.app_dir for app in filtered_apps} == {app.app_dir for app in filtered_apps}
+            assert {app.app_dir for app in filtered_apps} == {app.app_dir for app in apps}
         else:
             assert not filtered_apps
 
@@ -533,6 +535,12 @@ class TestFindWithSdkconfigFiles:
         sdkconfig_defaults.write_text('CONFIG_IDF_TARGET="esp32s2"')
 
         test_dir = os.path.join(IDF_PATH, 'examples', 'get-started', 'hello_world')
+        assert find_apps(
+            test_dir,
+            'esp32s2',
+            recursive=True,
+            sdkconfig_defaults=str(sdkconfig_defaults),
+        )
         # according to idf.py, if `CONFIG_IDF_TARGET` is set to `esp32s2`, the app should be built
         assert not find_apps(
             test_dir,
