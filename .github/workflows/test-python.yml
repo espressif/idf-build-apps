@@ -1,0 +1,164 @@
+name: Python Tests
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+on:
+  pull_request:
+    paths:
+      - "idf_build_apps/**"
+      - "tests/**"
+      - "pyproject.toml"
+      - ".github/workflows/test-python.yml"
+      - ".github/workflows/report-tests.yml"
+  push:
+    branches:
+      - main
+
+env:
+  IDF_PATH: /opt/esp/idf
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-wheel:
+    name: Build Python wheel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.10'
+      - run: |
+          pip install -U pip
+          pip install flit
+          flit build
+      - name: Upload built python packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: wheel
+          path: dist/idf_build_apps-*.whl
+
+  test-idf-releases:
+    name: ESP-IDF integration
+    if: ${{ github.ref == 'refs/heads/main' || contains(github.event.pull_request.labels.*.name, 'test-old-idf-releases') }}
+    needs: build-wheel
+    strategy:
+      matrix:
+        idf-branch:
+          [release-v5.2, release-v5.3, release-v5.4, release-v5.5, release-v6.0]
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:${{ matrix.idf-branch }}
+    steps:
+      - name: Download wheel
+        uses: actions/download-artifact@v8
+        with:
+          name: wheel
+      - name: Build the Apps
+        run: |
+          bash $IDF_PATH/install.sh
+          . $IDF_PATH/export.sh
+          pip install idf_build_apps-*.whl
+          cd $IDF_PATH/examples/get-started/hello_world
+          echo 'CONFIG_IDF_TARGET="esp32"' >sdkconfig.defaults
+          idf-build-apps build --build-dir build_@t --size-file size_info.json
+          test -f build_esp32/hello_world.bin
+          test -f build_esp32/size_info.json
+          test ! -f build_esp32s2/hello_world.bin
+
+  test-idf-master:
+    name: ESP-IDF integration (master)
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:latest
+    env:
+      FLIT_ROOT_INSTALL: 1
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build the Apps
+        run: |
+          bash $IDF_PATH/install.sh
+          . $IDF_PATH/export.sh
+          pip install flit
+          flit install -s
+          python -m idf_build_apps build -vv -t esp32 \
+            -p $IDF_PATH/examples/get-started/hello_world \
+            --size-file size_info.json
+          COVERAGE_FILE=coverage-data-idf-master pytest --cov idf_build_apps --cov-report term-missing:skip-covered \
+            --cov-report=xml:coverage-idf-master.xml --junitxml=pytest-idf-master.xml
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-results-idf-master
+          path: |
+            coverage-data-idf-master
+            coverage-idf-master.xml
+            pytest-idf-master.xml
+          retention-days: 7
+
+  test-python:
+    name: pytest (Linux, Python ${{ matrix.python-version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.15']
+    runs-on: ubuntu-latest
+    env:
+      IDF_PATH: ${{ github.workspace }}/esp-idf
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check out ESP-IDF target metadata
+        uses: actions/checkout@v6
+        with:
+          repository: espressif/esp-idf
+          ref: master
+          path: esp-idf
+          sparse-checkout: tools/idf_py_actions/constants.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install -e '.[test]'
+      - name: Run pytest unit tests
+        env:
+          COVERAGE_FILE: coverage-data-linux-${{ matrix.python-version }}
+        run: >-
+          python -m pytest --cov=idf_build_apps
+          --cov-report=xml:coverage-linux-${{ matrix.python-version }}.xml
+          --junitxml=pytest-linux-${{ matrix.python-version }}.xml
+          tests/test_utils.py tests/test_disable_reasons.py tests/test_toolchain_admission.py
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-linux-${{ matrix.python-version }}
+          path: |
+            coverage-data-linux-${{ matrix.python-version }}
+            coverage-linux-${{ matrix.python-version }}.xml
+            pytest-linux-${{ matrix.python-version }}.xml
+          retention-days: 7
+
+  aggregate-coverage:
+    name: Aggregate coverage
+    if: ${{ !cancelled() }}
+    needs: [test-idf-master, test-python]
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: espressif/idf-ci/.github/actions/aggregate-pytest-coverage@main
+        with:
+          shards: |
+            idf-master: ESP-IDF master
+            linux-3.10: Linux 3.10
+            linux-3.15: Linux 3.15

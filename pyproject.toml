@@ -76,6 +76,9 @@ version_files = [
     "idf_build_apps/__init__.py",
 ]
 
+[tool.coverage.paths]
+idf_build_apps = ["idf_build_apps/", "**/idf_build_apps/"]
+
 [tool.pytest.ini_options]
 testpaths = [
     "tests",
