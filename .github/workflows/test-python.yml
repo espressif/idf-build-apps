@@ -43,7 +43,7 @@ jobs:
           path: dist/idf_build_apps-*.whl
 
   test-idf-releases:
-    name: ESP-IDF integration (${{ matrix.idf-branch }})
+    name: ESP-IDF integration
     if: ${{ github.ref == 'refs/heads/main' || contains(github.event.pull_request.labels.*.name, 'test-old-idf-releases') }}
     needs: build-wheel
     strategy:
