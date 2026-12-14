@@ -99,9 +99,51 @@ jobs:
             pytest-idf-master.xml
           retention-days: 7
 
+  test-python:
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.15']
+    runs-on: ubuntu-latest
+    env:
+      IDF_PATH: ${{ github.workspace }}/esp-idf
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check out ESP-IDF target metadata
+        uses: actions/checkout@v6
+        with:
+          repository: espressif/esp-idf
+          ref: master
+          path: esp-idf
+          sparse-checkout: tools/idf_py_actions/constants.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install -e '.[test]'
+      - name: Run unit tests without the ESP-IDF toolchain
+        env:
+          COVERAGE_FILE: coverage-data-linux-${{ matrix.python-version }}
+        run: >-
+          python -m pytest --cov=idf_build_apps
+          --cov-report=xml:coverage-linux-${{ matrix.python-version }}.xml
+          --junitxml=pytest-linux-${{ matrix.python-version }}.xml
+          tests/test_utils.py tests/test_disable_reasons.py tests/test_toolchain_admission.py
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-linux-${{ matrix.python-version }}
+          path: |
+            coverage-data-linux-${{ matrix.python-version }}
+            coverage-linux-${{ matrix.python-version }}.xml
+            pytest-linux-${{ matrix.python-version }}.xml
+          retention-days: 7
+
   aggregate-coverage:
     if: ${{ !cancelled() }}
-    needs: build-apps-on-idf-master
+    needs: [build-apps-on-idf-master, test-python]
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -111,4 +153,4 @@ jobs:
           persist-credentials: false
       - uses: espressif/idf-ci/.github/actions/aggregate-pytest-coverage@main
         with:
-          expected-shards: test-results-idf-master
+          expected-shards: test-results-idf-master test-results-linux-3.10 test-results-linux-3.15

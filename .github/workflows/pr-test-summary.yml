@@ -37,7 +37,7 @@ jobs:
         with:
           run_id: ${{ github.event.workflow_run.id }}
           name_is_regexp: true
-          name: '^test-results-(idf-master|coverage-summary)$'
+          name: '^test-results-(idf-master|linux-3\.(10|15)|coverage-summary)$'
           path: ${{ runner.temp }}/test-results
           if_no_artifact_found: ignore
 
@@ -54,10 +54,14 @@ jobs:
               if [ -f "$summary/complete.txt" ]; then title=Total; fi
               printf '%s, %s\n' "$title" "$summary/coverage-total.xml"
             fi
-            dir="$root/test-results-idf-master"
-            if [ -f "$dir/coverage-idf-master.xml" ] && [ -f "$dir/pytest-idf-master.xml" ]; then
-              printf '%s, %s, %s\n' 'ESP-IDF master' "$dir/coverage-idf-master.xml" "$dir/pytest-idf-master.xml"
-            fi
+            for shard in idf-master linux-3.10 linux-3.15; do
+              dir="$root/test-results-$shard"
+              if [ -f "$dir/coverage-$shard.xml" ] && [ -f "$dir/pytest-$shard.xml" ]; then
+                title="Linux ${shard#linux-}"
+                if [ "$shard" = idf-master ]; then title='ESP-IDF master'; fi
+                printf '%s, %s, %s\n' "$title" "$dir/coverage-$shard.xml" "$dir/pytest-$shard.xml"
+              fi
+            done
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
 
