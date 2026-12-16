@@ -27,7 +27,7 @@ from .app import AppDeserializer
 from .autocompletions import activate_completions
 from .constants import BuildStatus
 from .constants import completion_instructions
-from .finder import _find_apps
+from .finder import _find_apps_multi
 from .junit import TestCase
 from .junit import TestReport
 from .junit import TestSuite
@@ -74,7 +74,6 @@ def find_apps(
             **kwargs,
         )
 
-    apps: t.Set[App] = set()
     if find_arguments.target == 'all':
         targets = DEFAULT_BUILD_TARGETS.get()
         LOGGER.info('Searching for apps by default build targets: %s', targets)
@@ -82,21 +81,16 @@ def find_apps(
         targets = [find_arguments.target]
         LOGGER.info('Searching for apps by target: %s', find_arguments.target)
 
-    for _t in targets:
-        for _p in find_arguments.paths:
-            LOGGER.debug('Searching for apps in path %s for target %s', _p, _t)
-            apps.update(
-                _find_apps(
-                    _p,
-                    _t,
-                    app_cls=find_arguments.build_system,  # type: ignore
-                    args=find_arguments,
-                )
-            )
+    apps = _find_apps_multi(
+        find_arguments.paths,
+        targets,
+        app_cls=find_arguments.build_system,  # type: ignore
+        args=find_arguments,
+    )
 
     LOGGER.info('Found %d apps in total', len(apps))
 
-    return sorted(apps)
+    return apps
 
 
 def build_apps(

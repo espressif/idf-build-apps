@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
 # SPDX-License-Identifier: Apache-2.0
 
+import contextvars
 import copy
 import functools
 import json
@@ -43,6 +44,46 @@ from .utils import to_list
 LOGGER = logging.getLogger(__name__)
 
 
+_SDKCONFIG_LINES_CACHE: contextvars.ContextVar[t.Optional[t.Dict[str, t.List[str]]]] = contextvars.ContextVar(
+    '_sdkconfig_lines_cache', default=None
+)
+_APP_DIR_ENTRIES_CACHE: contextvars.ContextVar[t.Optional[t.Tuple[str, t.Dict[str, t.Any]]]] = contextvars.ContextVar(
+    '_app_dir_entries_cache', default=None
+)
+
+
+def _read_sdkconfig_lines(filepath: str) -> t.List[str]:
+    cache = _SDKCONFIG_LINES_CACHE.get()
+    if cache is not None:
+        cached = cache.get(filepath)
+        if cached is not None:
+            return cached
+    with open(filepath) as fr:
+        lines = fr.readlines()
+    if cache is not None:
+        cache[filepath] = lines
+    return lines
+
+
+@functools.lru_cache(maxsize=32768)
+def _realpath_expanduser_cached(path: str, cwd: str, home: str) -> str:  # noqa: ARG001
+    return os.path.realpath(os.path.expanduser(path))
+
+
+def _realpath_expanduser(path: str) -> str:
+    if not isinstance(path, str):
+        return os.path.realpath(os.path.expanduser(path))
+    if path.startswith('~'):
+        home = os.environ.get('HOME', '')
+        if os.name == 'nt':
+            home = f'{home}\0{os.environ.get("USERPROFILE", "")}'
+        cwd = '' if home and os.path.isabs(home) else os.getcwd()
+    else:
+        home = ''
+        cwd = '' if os.path.isabs(path) else os.getcwd()
+    return _realpath_expanduser_cached(path, cwd, home)
+
+
 def _sdkconfig_defaults_candidates(sdkconfig_defaults: t.Optional[str]) -> t.List[str]:
     if sdkconfig_defaults is not None:
         return sdkconfig_defaults.split(';')
@@ -52,13 +93,27 @@ def _sdkconfig_defaults_candidates(sdkconfig_defaults: t.Optional[str]) -> t.Lis
 
 
 def _existing_sdkconfig_files(app_dir: str, defaults: t.List[str], sdkconfig_path: t.Optional[str]) -> t.Iterator[str]:
+    dir_entries_cache = _APP_DIR_ENTRIES_CACHE.get()
+    dir_entries = dir_entries_cache[1] if dir_entries_cache is not None and dir_entries_cache[0] == app_dir else None
     for candidate in defaults + ([sdkconfig_path] if sdkconfig_path else []):
         if not os.path.isfile(candidate):
             LOGGER.debug('sdkconfig file %s not found, checking under app_dir...', candidate)
-            candidate = os.path.join(app_dir, candidate)
-            if not os.path.isfile(candidate):
-                LOGGER.debug('sdkconfig file %s not found, skipping...', candidate)
-                continue
+            if (
+                dir_entries is not None
+                and os.sep not in candidate
+                and (os.altsep is None or os.altsep not in candidate)
+                and not os.path.isabs(candidate)
+            ):
+                entry = dir_entries.get(candidate)
+                if entry is None or not entry.is_file():
+                    LOGGER.debug('sdkconfig file %s not found, skipping...', os.path.join(app_dir, candidate))
+                    continue
+                candidate = os.path.join(app_dir, candidate)
+            else:
+                candidate = os.path.join(app_dir, candidate)
+                if not os.path.isfile(candidate):
+                    LOGGER.debug('sdkconfig file %s not found, skipping...', candidate)
+                    continue
         yield candidate
 
 
@@ -146,9 +201,9 @@ class App(BaseModel):
         'checked_should_build',
     ]
     __EQ_TUNE_FIELDS__ = {
-        'app_dir': lambda x: os.path.realpath(os.path.expanduser(x)),
-        'work_dir': lambda x: os.path.realpath(os.path.expanduser(x)),
-        'build_dir': lambda x: os.path.realpath(os.path.expanduser(x)),
+        'app_dir': _realpath_expanduser,
+        'work_dir': _realpath_expanduser,
+        'build_dir': _realpath_expanduser,
     }
 
     def __init__(
@@ -342,57 +397,61 @@ class App(BaseModel):
         real_sdkconfig_files: t.List[str] = []
         sdkconfig_files_defined_target: t.Optional[str] = None
 
-        # put the expanded variable files in a temporary directory
-        # will remove if the content is the same as the original one
-        expanded_dir = os.path.join(self.work_dir, 'expanded_sdkconfig_files', os.path.basename(self.build_dir))
-        os.makedirs(expanded_dir, exist_ok=True)
+        expanded_dir: t.Optional[str] = None
+        expand_windows_env = os.name == 'nt'
 
         for f in _existing_sdkconfig_files(self.app_dir, self.sdkconfig_defaults_candidates, self.sdkconfig_path):
-            expanded_fp = os.path.join(expanded_dir, os.path.basename(f))
-            with open(f) as fr, open(expanded_fp, 'w') as fw:
-                for line in fr:
-                    line = os.path.expandvars(line)
+            raw_lines = _read_sdkconfig_lines(f)
+            out_lines: t.List[str] = []
+            modified = False
 
+            for orig_line in raw_lines:
+                if '$' in orig_line or (expand_windows_env and '%' in orig_line):
+                    line = os.path.expandvars(orig_line)
+                    if line != orig_line:
+                        modified = True
+                else:
+                    line = orig_line
+
+                if '=' in line:
                     m = self.SDKCONFIG_LINE_REGEX.match(line)
                     if m:
                         key, value = m.group(1), m.group(2)
-                        if _sdkconfig_target_from_match(m) is not None:
+                        if key == 'CONFIG_IDF_TARGET':
                             sdkconfig_files_defined_target = value
 
                         if isinstance(self, CMakeApp):
                             if key in self.SDKCONFIG_TEST_OPTS:
                                 self.cmake_vars[key] = value
+                                modified = True
                                 continue
                             if key in self.SDKCONFIG_IGNORE_OPTS:
+                                modified = True
                                 continue
 
-                    fw.write(line)
+                out_lines.append(line)
 
-            with open(f) as fr, open(expanded_fp) as new_fr:
-                if fr.read() == new_fr.read():
-                    LOGGER.debug('Use sdkconfig file %s', f)
-                    try:
-                        os.unlink(expanded_fp)
-                    except OSError:
-                        LOGGER.debug('Failed to remove file %s', expanded_fp)
-                    real_sdkconfig_files.append(f)
-                else:
-                    LOGGER.debug('Expand sdkconfig file %s to %s', f, expanded_fp)
-                    real_sdkconfig_files.append(expanded_fp)
-                    # copy the related target-specific sdkconfig files
-                    par_dir = os.path.abspath(os.path.join(f, '..'))
-                    for target_specific_file in (
-                        os.path.join(par_dir, str(p))
-                        for p in Path(par_dir).glob(os.path.basename(f) + f'.{self.target}')
-                    ):
-                        LOGGER.debug('Copy target-specific sdkconfig file %s to %s', target_specific_file, expanded_dir)
-                        shutil.copy(target_specific_file, expanded_dir)
-
-        try:
-            os.rmdir(expanded_dir)
-            os.rmdir(os.path.join(self.work_dir, 'expanded_sdkconfig_files'))
-        except OSError:
-            pass
+            if not modified:
+                LOGGER.debug('Use sdkconfig file %s', f)
+                real_sdkconfig_files.append(f)
+            else:
+                if expanded_dir is None:
+                    expanded_dir = os.path.join(
+                        self.work_dir, 'expanded_sdkconfig_files', os.path.basename(self.build_dir)
+                    )
+                    os.makedirs(expanded_dir, exist_ok=True)
+                expanded_fp = os.path.join(expanded_dir, os.path.basename(f))
+                with open(expanded_fp, 'w') as fw:
+                    fw.writelines(out_lines)
+                LOGGER.debug('Expand sdkconfig file %s to %s', f, expanded_fp)
+                real_sdkconfig_files.append(expanded_fp)
+                # copy the related target-specific sdkconfig files
+                par_dir = os.path.abspath(os.path.join(f, '..'))
+                for target_specific_file in (
+                    os.path.join(par_dir, str(p)) for p in Path(par_dir).glob(os.path.basename(f) + f'.{self.target}')
+                ):
+                    LOGGER.debug('Copy target-specific sdkconfig file %s to %s', target_specific_file, expanded_dir)
+                    shutil.copy(target_specific_file, expanded_dir)
 
         if SESSION_ARGS.override_sdkconfig_file_path:
             real_sdkconfig_files.append(SESSION_ARGS.override_sdkconfig_file_path)
