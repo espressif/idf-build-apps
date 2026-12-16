@@ -663,7 +663,7 @@ class App(BaseModel):
                 self.build_log_path,
             )
             for line in lines[-self.LOG_DEBUG_LINES :]:
-                LOGGER.error('%s', line)
+                LOGGER.error('  %s', line)
         # correct build status for originally successful builds
         elif self.build_status == BuildStatus.SUCCESS:
             if self.check_warnings and has_unignored_warning:

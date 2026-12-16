@@ -9,6 +9,7 @@ import logging
 import os
 import sys
 import textwrap
+import time
 import typing as t
 from pathlib import Path
 
@@ -31,6 +32,8 @@ from .finder import _find_apps_multi
 from .junit import TestCase
 from .junit import TestReport
 from .junit import TestSuite
+from .log import format_duration
+from .log import print_build_summary
 from .manifest.manifest import DEFAULT_BUILD_TARGETS
 from .manifest.manifest import Manifest
 from .utils import AutocompleteActivationError
@@ -81,16 +84,46 @@ def find_apps(
         targets = [find_arguments.target]
         LOGGER.info('Searching for apps by target: %s', find_arguments.target)
 
+    start_time = time.monotonic()
     apps = _find_apps_multi(
         find_arguments.paths,
         targets,
         app_cls=find_arguments.build_system,  # type: ignore
         args=find_arguments,
     )
+    elapsed = time.monotonic() - start_time
 
-    LOGGER.info('Found %d apps in total', len(apps))
+    if len(targets) == 1:
+        target_summary = f'target: {targets[0]}'
+    else:
+        target_summary = f'{len(targets)} targets'
+
+    LOGGER.info('Found %d apps (%s) in %s', len(apps), target_summary, format_duration(elapsed))
 
     return apps
+
+
+def _derive_find_arguments(build_arguments: BuildArguments) -> FindArguments:
+    find_arguments = FindArguments.__new__(FindArguments)
+    fields_values = {k: getattr(build_arguments, k) for k in FindArguments.model_fields if hasattr(build_arguments, k)}
+    fields_values.setdefault('output', None)
+    fields_values.setdefault('output_format', 'raw')
+    object.__setattr__(find_arguments, '__dict__', fields_values)
+    object.__setattr__(
+        find_arguments,
+        '__pydantic_fields_set__',
+        set(fields_values) & build_arguments.model_fields_set,
+    )
+    object.__setattr__(find_arguments, '__pydantic_extra__', None)
+    object.__setattr__(
+        find_arguments,
+        '__pydantic_private__',
+        dict(build_arguments.__pydantic_private__) if build_arguments.__pydantic_private__ else None,
+    )
+    if find_arguments.include_all_apps:
+        find_arguments.include_skipped_apps = True
+        find_arguments.include_disabled_apps = True
+    return find_arguments
 
 
 def build_apps(
@@ -124,11 +157,10 @@ def build_apps(
 
     apps = to_list(apps)
     if apps is None:
-        apps = find_apps(
-            find_arguments=FindArguments(
-                **{k: v for k, v in build_arguments.model_dump().items() if k in FindArguments.model_fields}
-            )
-        )
+        derived_find_args = _derive_find_arguments(build_arguments)
+        apps = find_apps(find_arguments=derived_find_args)
+        if getattr(derived_find_args, '_logged_dep_deactivation', None) is not None:
+            build_arguments._logged_dep_deactivation = derived_find_args._logged_dep_deactivation
 
     test_suite = TestSuite('build_apps')
 
@@ -151,6 +183,8 @@ def build_apps(
         LOGGER.debug('Creating empty size info file: %s', build_arguments.collect_size_info)
         Path(build_arguments.collect_size_info).touch()
 
+    dep_build_enabled = build_arguments.dependency_driven_build_enabled
+
     for i, app in enumerate(apps):
         index = i + 1  # we use 1-based
         if index < start or index > stop:
@@ -168,11 +202,17 @@ def build_apps(
             manifest_rootpath=build_arguments.manifest_rootpath,
             modified_components=build_arguments.modified_components,
             modified_files=build_arguments.modified_files,
-            check_app_dependencies=build_arguments.dependency_driven_build_enabled,
+            check_app_dependencies=dep_build_enabled,
         )
         test_suite.add_test_case(TestCase.from_app(app))
 
-        if app.build_comment:
+        if app.build_status in (BuildStatus.SUCCESS, BuildStatus.FAILED):
+            duration_str = format_duration(app._build_duration)
+            if app.build_comment:
+                LOGGER.info('%s (%s, %s)', app.build_status.value, duration_str, app.build_comment)
+            else:
+                LOGGER.info('%s (%s)', app.build_status.value, duration_str)
+        elif app.build_comment:
             LOGGER.info('%s (%s)', app.build_status.value, app.build_comment)
         else:
             LOGGER.info('%s', app.build_status.value)
@@ -205,8 +245,6 @@ def build_apps(
                             + '\n'
                         )
                     LOGGER.debug('Recorded size info file path: %s', build_arguments.collect_size_info)
-
-        LOGGER.info('')  # add one empty line for separating different builds
 
     if build_arguments.junitxml:
         TestReport([test_suite], build_arguments.junitxml).create_test_report()
@@ -389,7 +427,7 @@ def main():
         find_arguments = arguments
     else:
         arguments = BuildArguments(**kwargs_without_none)
-        find_arguments = FindArguments(**kwargs_without_none)
+        find_arguments = _derive_find_arguments(arguments)
 
     # real call starts here
     # build also needs to find first
@@ -398,6 +436,8 @@ def main():
         arguments.target,
         find_arguments=find_arguments,
     )
+    if isinstance(arguments, BuildArguments) and getattr(find_arguments, '_logged_dep_deactivation', None) is not None:
+        arguments._logged_dep_deactivation = find_arguments._logged_dep_deactivation
 
     if isinstance(arguments, FindArguments):  # find only
         if arguments.output:
@@ -423,28 +463,17 @@ def main():
     ret_code = build_apps(apps, build_arguments=arguments)
 
     built_apps = [app for app in apps if app.build_status == BuildStatus.SUCCESS]
-    if built_apps:
-        print('Successfully built the following apps:')
-        for app in built_apps:
-            print(f'  {app}')
-
     skipped_apps = [app for app in apps if app.build_status == BuildStatus.SKIPPED]
-    if skipped_apps:
-        print('Skipped building the following apps:')
-        for app in skipped_apps:
-            print(f'  {app}')
-
     failed_apps = [app for app in apps if app.build_status == BuildStatus.FAILED]
-    if failed_apps:
-        print('Failed building the following apps:')
-        for app in failed_apps:
-            print(f'  {app}')
-
     disabled_apps = [app for app in apps if app.build_status == BuildStatus.DISABLED]
-    if disabled_apps:
-        print('Disabled the following apps:')
-        for app in disabled_apps:
-            print(f'  {app}')
+
+    print_build_summary(
+        built_apps,
+        skipped_apps,
+        failed_apps,
+        disabled_apps,
+        colored=not arguments.no_color,
+    )
 
     if ret_code != 0:
         sys.exit(ret_code)

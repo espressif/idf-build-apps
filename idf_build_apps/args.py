@@ -21,6 +21,7 @@ from typing import Any
 from pydantic import AliasChoices
 from pydantic import BeforeValidator
 from pydantic import Field
+from pydantic import PrivateAttr
 from pydantic import computed_field
 from pydantic import field_validator
 from pydantic.fields import FieldInfo
@@ -360,6 +361,8 @@ class DependencyDrivenBuildArguments(GlobalArguments):
         default=None,
     )
 
+    _logged_dep_deactivation: t.Optional[t.Tuple[t.Any, ...]] = PrivateAttr(default=None)
+
     def model_post_init(self, __context: Any) -> None:
         super().model_post_init(__context)
 
@@ -377,7 +380,7 @@ class DependencyDrivenBuildArguments(GlobalArguments):
                     posix_path = Path(path).as_posix()
                     for regex in exclude_regexes:
                         if regex.search(posix_path):
-                            LOGGER.debug(f'Excluding manifest file {path} due to excluded regex match')
+                            LOGGER.debug('Excluding manifest file %s due to excluded regex match', path)
                             break
                     else:
                         filtered_paths.add(path)
@@ -415,11 +418,21 @@ class DependencyDrivenBuildArguments(GlobalArguments):
             and self.modified_components is not None
             and set(self.modified_components).intersection(self.deactivate_dependency_driven_build_by_components)
         ):
-            LOGGER.info(
-                'Build all apps since modified components %s matches ignored components %s',
-                ', '.join(self.modified_components),
-                ', '.join(self.deactivate_dependency_driven_build_by_components),
+            reason_key = (
+                'components',
+                tuple(self.modified_components),
+                tuple(self.deactivate_dependency_driven_build_by_components),
             )
+            if getattr(self, '_logged_dep_deactivation', None) != reason_key:
+                LOGGER.info(
+                    'Build all apps since modified components %s matches ignored components %s',
+                    ', '.join(self.modified_components),
+                    ', '.join(self.deactivate_dependency_driven_build_by_components),
+                )
+                try:
+                    self._logged_dep_deactivation = reason_key
+                except Exception:
+                    pass
             return False
 
         # not check since deactivate_dependency_driven_build_by_filepatterns is passed and matched
@@ -430,11 +443,21 @@ class DependencyDrivenBuildArguments(GlobalArguments):
                 self.modified_files, self.deactivate_dependency_driven_build_by_filepatterns, self.manifest_rootpath
             )
         ):
-            LOGGER.info(
-                'Build all apps since modified files %s matches ignored file patterns %s',
-                ', '.join(self.modified_files),
-                ', '.join(self.deactivate_dependency_driven_build_by_filepatterns),
+            reason_key = (
+                'files',
+                tuple(self.modified_files),
+                tuple(self.deactivate_dependency_driven_build_by_filepatterns),
             )
+            if getattr(self, '_logged_dep_deactivation', None) != reason_key:
+                LOGGER.info(
+                    'Build all apps since modified files %s matches ignored file patterns %s',
+                    ', '.join(self.modified_files),
+                    ', '.join(self.deactivate_dependency_driven_build_by_filepatterns),
+                )
+                try:
+                    self._logged_dep_deactivation = reason_key
+                except Exception:
+                    pass
             return False
 
         return True
@@ -693,16 +716,17 @@ class FindBuildArguments(DependencyDrivenBuildArguments):
             default_build_targets.extend(self.additional_build_targets)
 
         res = []
-        for _t in set(default_build_targets):
+        for _t in sorted(set(default_build_targets)):
             if _t not in ALL_TARGETS:
                 LOGGER.warning(
-                    f'Ignoring... Unrecognizable target {_t} specified. '
-                    f'Current ESP-IDF available targets: {ALL_TARGETS}'
+                    'Ignoring... Unrecognizable target %s specified. Current ESP-IDF available targets: %s',
+                    _t,
+                    ALL_TARGETS,
                 )
                 continue
 
             if self.disable_targets and _t in self.disable_targets:
-                LOGGER.info(f'Ignoring... Target {_t} is in the disabled targets list.')
+                LOGGER.info('Ignoring... Target %s is in the disabled targets list.', _t)
                 continue
 
             res.append(_t)
@@ -1146,4 +1170,4 @@ def apply_config_file(config_file: t.Optional[str] = None, reset: bool = False) 
             for cls in _subclasses(BaseArguments):
                 cls.CONFIG_FILE_PATH = p
         else:
-            LOGGER.warning(f'Config file {config_file} does not exist. Ignoring...')
+            LOGGER.warning('Config file %s does not exist. Ignoring...', config_file)
