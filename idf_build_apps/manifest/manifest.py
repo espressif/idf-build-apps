@@ -161,6 +161,15 @@ class FolderRule:
 
         self.enable = [_clause_to_if_clause(clause) for clause in enable] if enable else []
         self.disable = [_clause_to_if_clause(clause) for clause in disable] if disable else []
+        if disable_test:
+            LOGGER.warning(
+                'The "disable_test" property in manifest file %s (folder: %s) is deprecated '
+                'and will be removed in one of the future releases. '
+                'Please disable tests in pytest scripts instead. '
+                'idf-ci>=1.5.0 supports "pytest.mark.disable_test".',
+                self._manifest_filepath,
+                self.folder,
+            )
         self.disable_test = [_clause_to_if_clause(clause) for clause in disable_test] if disable_test else []
         self.depends_components = _clause_to_switch_or_list(depends_components)
         self.depends_filepatterns = _clause_to_switch_or_list(depends_filepatterns)
