@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import typing as t
+import weakref
 from copy import deepcopy
 from pathlib import Path
 
@@ -294,13 +295,11 @@ def semicolon_separated_str_to_list(s: t.Optional[str]) -> t.Optional[t.List[str
 
 
 def to_absolute_path(s: str, rootpath: t.Optional[str] = None) -> str:
-    rp = os.path.abspath(os.path.expanduser(rootpath or '.'))
-
     sp = os.path.expanduser(s)
     if os.path.isabs(sp):
         return sp
-    else:
-        return os.path.abspath(os.path.join(rp, sp))
+    rp = os.path.abspath(os.path.expanduser(rootpath or '.'))
+    return os.path.abspath(os.path.join(rp, sp))
 
 
 def to_version(s: t.Any) -> Version:
@@ -331,6 +330,34 @@ def files_matches_patterns(
     return False
 
 
+_COMPARE_FIELDS_CACHE: t.MutableMapping[type, t.Tuple[t.Tuple[str, t.Optional[t.Callable[[t.Any], t.Any]]], ...]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _get_compare_spec(
+    cls: type,
+) -> t.Tuple[t.Tuple[str, t.Optional[t.Callable[[t.Any], t.Any]]], ...]:
+    spec = _COMPARE_FIELDS_CACHE.get(cls)
+    if spec is not None:
+        return spec
+
+    ignore_fields = set(getattr(cls, '__EQ_IGNORE_FIELDS__', ()))
+    tune_fields = getattr(cls, '__EQ_TUNE_FIELDS__', {})
+
+    fields: t.List[t.Tuple[str, t.Optional[t.Callable[[t.Any], t.Any]]]] = []
+    for k, f in cls.model_fields.items():  # type: ignore[attr-defined]
+        if not f.exclude and k not in ignore_fields:
+            fields.append((k, tune_fields.get(k)))
+    for k, cf in cls.model_computed_fields.items():  # type: ignore[attr-defined]
+        if not getattr(cf, 'exclude', False) and k not in ignore_fields:
+            fields.append((k, tune_fields.get(k)))
+
+    spec = tuple(fields)
+    _COMPARE_FIELDS_CACHE[cls] = spec
+    return spec
+
+
 @functools.total_ordering
 class BaseModel(_BaseModel):
     """
@@ -342,29 +369,38 @@ class BaseModel(_BaseModel):
 
     def __lt__(self, other: t.Any) -> bool:
         if isinstance(other, self.__class__):
-            for k in self.model_dump():
-                if k in self.__EQ_IGNORE_FIELDS__:
-                    continue
-
+            for k, tune_fn in _get_compare_spec(self.__class__):
                 self_attr = getattr(self, k, '') or ''
                 other_attr = getattr(other, k, '') or ''
 
-                if k in self.__EQ_TUNE_FIELDS__:
-                    self_attr = str(self.__EQ_TUNE_FIELDS__[k](self_attr))
-                    other_attr = str(self.__EQ_TUNE_FIELDS__[k](other_attr))
+                if tune_fn is not None:
+                    self_attr = str(tune_fn(self_attr))
+                    other_attr = str(tune_fn(other_attr))
 
                 if self_attr != other_attr:
                     return self_attr < other_attr
-
-                continue
 
             return False
 
         return NotImplemented
 
     def __eq__(self, other: t.Any) -> bool:
+        if other.__class__ is self.__class__:
+            for k, tune_fn in _get_compare_spec(self.__class__):
+                self_attr = getattr(self, k)
+                other_attr = getattr(other, k)
+
+                if tune_fn is not None:
+                    self_attr = tune_fn(self_attr)
+                    other_attr = tune_fn(other_attr)
+
+                if self_attr != other_attr:
+                    return False
+
+            return True
+
         if isinstance(other, self.__class__):
-            # we only care the public attributes
+            # Fallback for subclass comparisons that may add extra fields
             self_model_dump = self.model_dump()
             other_model_dump = other.model_dump()
 
@@ -372,9 +408,11 @@ class BaseModel(_BaseModel):
                 self_model_dump.pop(_field, None)
                 other_model_dump.pop(_field, None)
 
-            for _field in self.__EQ_TUNE_FIELDS__:
-                self_model_dump[_field] = self.__EQ_TUNE_FIELDS__[_field](self_model_dump[_field])
-                other_model_dump[_field] = self.__EQ_TUNE_FIELDS__[_field](other_model_dump[_field])
+            for _field, tune_fn in self.__EQ_TUNE_FIELDS__.items():
+                if _field in self_model_dump:
+                    self_model_dump[_field] = tune_fn(self_model_dump[_field])
+                if _field in other_model_dump:
+                    other_model_dump[_field] = tune_fn(other_model_dump[_field])
 
             return self_model_dump == other_model_dump
 
@@ -383,14 +421,11 @@ class BaseModel(_BaseModel):
     def __hash__(self) -> int:
         hash_list = []
 
-        self_model_dump = self.model_dump()
-        for _field in self.__EQ_IGNORE_FIELDS__:
-            self_model_dump.pop(_field, None)
+        for k, tune_fn in _get_compare_spec(self.__class__):
+            v = getattr(self, k)
+            if tune_fn is not None:
+                v = tune_fn(v)
 
-        for _field in self.__EQ_TUNE_FIELDS__:
-            self_model_dump[_field] = self.__EQ_TUNE_FIELDS__[_field](self_model_dump[_field])
-
-        for v in self_model_dump.values():
             if isinstance(v, list):
                 hash_list.append(tuple(v))
             elif isinstance(v, dict):
@@ -398,7 +433,7 @@ class BaseModel(_BaseModel):
             else:
                 hash_list.append(v)
 
-        return hash((type(self), *tuple(hash_list)))
+        return hash((type(self), *hash_list))
 
 
 def drop_none_kwargs(d: dict) -> dict:

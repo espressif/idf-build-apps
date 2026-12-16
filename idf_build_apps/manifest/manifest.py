@@ -277,6 +277,8 @@ class Manifest:
 
         # Pre-compute rule paths
         self._rule_paths = {rule.folder: rule for rule in self.rules}
+        self._rule_cache: t.Dict[str, FolderRule] = {}
+        self._default_rule_cache: t.Dict[str, DefaultRule] = {}
 
     @classmethod
     def from_files(
@@ -421,20 +423,33 @@ class Manifest:
         return diff_folders
 
     def most_suitable_rule(self, _folder: str) -> FolderRule:
-        folder = to_absolute_path(_folder)
+        abs_folder = to_absolute_path(_folder)
+        cached = self._rule_cache.get(abs_folder)
+        if cached is not None:
+            return cached
 
+        folder = abs_folder
         while True:
-            if folder in self._rule_paths:
-                return self._rule_paths[folder]
+            rule = self._rule_paths.get(folder)
+            if rule is not None:
+                self._rule_cache[abs_folder] = rule
+                return rule
             folder = os.path.dirname(folder)
 
             # reached the root path or the system root path, stop searching
             if folder == self._root_path or os.path.dirname(folder) == folder:
-                if folder in self._rule_paths:
-                    return self._rule_paths[folder]
+                rule = self._rule_paths.get(folder)
+                if rule is not None:
+                    self._rule_cache[abs_folder] = rule
+                    return rule
                 break
 
-        return DefaultRule(folder)
+        default_rule = self._default_rule_cache.get(folder)
+        if default_rule is None:
+            default_rule = DefaultRule(folder)
+            self._default_rule_cache[folder] = default_rule
+        self._rule_cache[abs_folder] = default_rule
+        return default_rule
 
     def enable_build_targets(
         self, folder: str, default_sdkconfig_target: t.Optional[str] = None, config_name: t.Optional[str] = None

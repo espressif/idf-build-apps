@@ -7,6 +7,8 @@ import yaml
 
 from ..utils import PathLike
 
+_SafeLoader = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
+
 
 def parse_postfixes(manifest_dict: t.Dict):
     for folder, folder_rule in manifest_dict.items():
@@ -97,7 +99,7 @@ def parse(path: PathLike, *, common_components: t.Optional[t.Sequence[str]] = No
     with open(path, encoding='utf-8') as f:
         user_yaml = f.read()
 
-    manifest_dict = yaml.safe_load(f'{common_components_yaml}\n{user_yaml}') or {}
+    manifest_dict = yaml.load(f'{common_components_yaml}\n{user_yaml}', Loader=_SafeLoader) or {}
 
     flatten_common_components(manifest_dict)
     parse_postfixes(manifest_dict)
