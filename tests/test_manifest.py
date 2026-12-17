@@ -53,9 +53,12 @@ test2:
         captured_err = capsys.readouterr().err.splitlines()
         msg_fmt = 'Folder "{}" does not exist. Please check your manifest file {}'
         # two warnings warn test1 test2 not exists
-        assert len(captured_err) == 2
-        assert msg_fmt.format(os.path.join(tmp_path, 'test1'), yaml_file) in captured_err[0]
-        assert msg_fmt.format(os.path.join(tmp_path, 'test2'), yaml_file) in captured_err[1]
+        folder_warnings = [line for line in captured_err if 'does not exist' in line]
+        assert len(folder_warnings) == 2
+        assert msg_fmt.format(os.path.join(tmp_path, 'test1'), yaml_file) in folder_warnings[0]
+        assert msg_fmt.format(os.path.join(tmp_path, 'test2'), yaml_file) in folder_warnings[1]
+        # disable_test deprecation warning
+        assert any('"disable_test" property' in line and 'deprecated' in line for line in captured_err)
 
         assert manifest.enable_build_targets('test1') == ['esp32', 'esp32c3', 'esp32s2']
         assert manifest.enable_test_targets('test1') == ['esp32', 'esp32s2']
