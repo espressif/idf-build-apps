@@ -81,7 +81,7 @@ examples/get-started:
         )
 
         os.chdir(tmp_path)
-        assert not find_apps(str(test_dir), 'esp32', recursive=True, manifest_files=str(yaml_file))
+        assert not find_apps(str(test_dir), 'esp32', recursive=True, manifest_files=str(yaml_file), quiet=1)
         assert not capsys.readouterr().err
 
         # manifest folder invalid
@@ -113,6 +113,7 @@ get-started:
             recursive=True,
             manifest_files=str(yaml_file),
             manifest_rootpath=os.path.join(IDF_PATH, 'examples'),
+            quiet=1,
         )
         assert not capsys.readouterr().err
 
