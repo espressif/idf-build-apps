@@ -31,7 +31,7 @@ class TestManifest:
         reset_default_build_targets()
 
     def test_manifest_from_file_warning(self, tmp_path, capsys, monkeypatch):
-        setup_logging()
+        setup_logging(quiet=1)
         yaml_file = tmp_path / 'test.yml'
         yaml_file.write_text(
             """

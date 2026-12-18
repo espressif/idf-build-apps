@@ -84,7 +84,7 @@ class TomlConfigSettingsSource(InitSettingsSource, ConfigFileSourceMixin):
         """
         if provided and Path(provided).is_file():
             fp = provided.resolve()
-            LOGGER.debug(f'Loading config file: {fp}')
+            LOGGER.debug('Loading config file: %s', fp)
             return fp
 
         rv = Path.cwd()
@@ -95,7 +95,7 @@ class TomlConfigSettingsSource(InitSettingsSource, ConfigFileSourceMixin):
 
             fp = rv / filename
             if fp.is_file():
-                LOGGER.debug(f'Loading config file: {fp}')
+                LOGGER.debug('Loading config file: %s', fp)
                 return fp
 
             rv = rv.parent

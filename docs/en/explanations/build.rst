@@ -41,52 +41,27 @@ By default, lines containing ``error:`` or ``warning:`` (case-insensitive) and C
  ``build`` With Debug Mode
 ***************************
 
-It's useful to call `--dry-run` with verbose mode `-vv` to know the whole build process in detail before the build actually happens. For example:
+Build progress is logged at ``INFO`` by default. Use ``-v`` to include debug details, ``-q`` for warnings and errors, or ``-qq`` for errors only; ``-v`` and ``-q`` offset each other. Logs go to stderr (or to ``--log-file`` in plain text), and the build summary goes to stdout. Use ``--no-color`` or a non-empty ``NO_COLOR`` to disable color, or a non-empty ``FORCE_COLOR`` to enable it when piping output.
+
+Use ``--dry-run`` with ``-v`` to see the build process in detail without running the build. For example:
 
 .. code:: shell
 
-   idf-build-apps build -p . --recursive --target esp32 --dry-run -vv --config "sdkconfig.ci.*="
+   idf-build-apps build -p . --recursive --target esp32 --dry-run -v --config "sdkconfig.ci.*="
 
-The output would be:
+For example, stderr shows discovery, debug details, and the per-app build progress:
 
 .. code:: text
 
-   2024-08-12 15:48:01    DEBUG Looking for CMakeApp apps in . recursively with target esp32
-   2024-08-12 15:48:01    DEBUG Entering .
-   2024-08-12 15:48:01    DEBUG Skipping. . is not an app
-   2024-08-12 15:48:01    DEBUG Entering ./test-1
-   2024-08-12 15:48:01    DEBUG sdkconfig file sdkconfig.defaults not found, checking under app_dir...
-   2024-08-12 15:48:01    DEBUG Use sdkconfig file ./test-1/sdkconfig.defaults
-   2024-08-12 15:48:01    DEBUG Use sdkconfig file /tmp/test/examples/test-1/sdkconfig.ci.bar
-   2024-08-12 15:48:01    DEBUG Found app: (cmake) App ./test-1, target esp32, sdkconfig /tmp/test/examples/test-1/sdkconfig.ci.bar, build in ./test-1/build
-   2024-08-12 15:48:01    DEBUG
-   2024-08-12 15:48:01    DEBUG sdkconfig file sdkconfig.defaults not found, checking under app_dir...
-   2024-08-12 15:48:01    DEBUG Use sdkconfig file ./test-1/sdkconfig.defaults
-   2024-08-12 15:48:01    DEBUG Use sdkconfig file /tmp/test/examples/test-1/sdkconfig.ci.foo
-   2024-08-12 15:48:01    DEBUG Found app: (cmake) App ./test-1, target esp32, sdkconfig /tmp/test/examples/test-1/sdkconfig.ci.foo, build in ./test-1/build
-   2024-08-12 15:48:01    DEBUG
-   2024-08-12 15:48:01    DEBUG => Stop iteration sub dirs of ./test-1 since it has apps
-   2024-08-12 15:48:01    DEBUG Entering ./test-2
-   2024-08-12 15:48:01    DEBUG sdkconfig file sdkconfig.defaults not found, checking under app_dir...
-   2024-08-12 15:48:01    DEBUG sdkconfig file ./test-2/sdkconfig.defaults not found, skipping...
-   2024-08-12 15:48:01    DEBUG Found app: (cmake) App ./test-2, target esp32, sdkconfig (default), build in ./test-2/build
-   2024-08-12 15:48:01    DEBUG
-   2024-08-12 15:48:01    DEBUG => Stop iteration sub dirs of ./test-2 since it has apps
-   2024-08-12 15:48:01     INFO Found 3 apps in total
-   2024-08-12 15:48:01     INFO Total 3 apps. running build for app 1-3
-   2024-08-12 15:48:01     INFO (1/3) Building app: (cmake) App ./test-1, target esp32, sdkconfig /tmp/test/examples/test-1/sdkconfig.ci.bar, build in ./test-1/build
-   2024-08-12 15:48:01     INFO [   Dry Run] Writing build log to ./test-1/build/.temp.build.-4727026790408965348.log
-   2024-08-12 15:48:01     INFO skipped (dry run)
-   2024-08-12 15:48:01     INFO
-   2024-08-12 15:48:01     INFO (2/3) Building app: (cmake) App ./test-1, target esp32, sdkconfig /tmp/test/examples/test-1/sdkconfig.ci.foo, build in ./test-1/build
-   2024-08-12 15:48:01     INFO [   Dry Run] Writing build log to ./test-1/build/.temp.build.4508471977171905517.log
-   2024-08-12 15:48:01     INFO skipped (dry run)
-   2024-08-12 15:48:01     INFO
-   2024-08-12 15:48:01     INFO (3/3) Building app: (cmake) App ./test-2, target esp32, sdkconfig (default), build in ./test-2/build
-   2024-08-12 15:48:01     INFO [   Dry Run] Writing build log to ./test-2/build/.temp.build.4188038822526638365.log
-   2024-08-12 15:48:01     INFO skipped (dry run)
-   2024-08-12 15:48:01     INFO
-   Skipped building the following apps:
-     (cmake) App ./test-1, target esp32, sdkconfig /tmp/test/examples/test-1/sdkconfig.ci.bar, build in ./test-1/build, skipped in 0.000635s: dry run
-     (cmake) App ./test-1, target esp32, sdkconfig /tmp/test/examples/test-1/sdkconfig.ci.foo, build in ./test-1/build, skipped in 0.000309s: dry run
-     (cmake) App ./test-2, target esp32, sdkconfig (default), build in ./test-2/build, skipped in 0.000265s: dry run
+   [15:48:01] INFO     Searching for apps by target: esp32
+   [15:48:01] DEBUG    Searching for apps in path . for target esp32
+   ...
+   [15:48:01] INFO     Found 2 apps in total in 0.03s
+   [15:48:01] INFO     Processing 2 total apps: building apps 1-2
+   [15:48:01] INFO     (1/2) Building app: (cmake) App ./test-1, target esp32, sdkconfig (default), build in ./test-1/build
+   ...
+   [15:48:01] INFO       skipped (0.00s, dry run)
+
+   [15:48:01] INFO     (2/2) Building app: (cmake) App ./test-2, target esp32, sdkconfig (default), build in ./test-2/build
+   ...
+   [15:48:01] INFO       skipped (0.00s, dry run)

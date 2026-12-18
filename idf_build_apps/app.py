@@ -98,7 +98,7 @@ class App(BaseModel):
         re.MULTILINE | re.IGNORECASE,
     )
     # Log this many trailing lines from a failed build log, also
-    LOG_DEBUG_LINES: t.ClassVar[int] = 25
+    LOG_DEBUG_LINES: t.ClassVar[int] = 10
     # IGNORE_WARNING_REGEX is a regex for warnings to be ignored. Could be assigned later
     IGNORE_WARNS_REGEXES: t.ClassVar[t.List[t.Pattern]] = []
 
@@ -508,7 +508,7 @@ class App(BaseModel):
                 os.unlink(self.build_log_path)
         elif not self.dry_run:
             os.makedirs(os.path.dirname(self.build_log_path), exist_ok=True)
-        LOGGER.info('Writing build log to %s', self.build_log_path)
+        LOGGER.debug('  Writing build log to %s', self.build_log_path)
 
         if self.dry_run:
             self.build_status = BuildStatus.SKIPPED
@@ -567,7 +567,7 @@ class App(BaseModel):
                     os.path.join(self.build_path, 'sdkconfig'),
                 )
             except Exception as e:
-                LOGGER.warning('Copy sdkconfig file from failed: %s', e)
+                LOGGER.warning('  Copy sdkconfig file from failed: %s', e)
             else:
                 LOGGER.debug('Copied sdkconfig file from %s to %s', self.work_dir, self.build_path)
 
@@ -579,7 +579,7 @@ class App(BaseModel):
             self.write_size_json()
 
         if not os.path.isfile(self.build_log_path):
-            LOGGER.warning(f'{self.build_log_path} does not exist. Skipping post build actions...')
+            LOGGER.warning('  %s does not exist. Skipping post build actions...', self.build_log_path)
             return
 
         # check warnings
@@ -590,28 +590,26 @@ class App(BaseModel):
                 is_error_or_warning, ignored = self.is_error_or_warning(line)
                 if is_error_or_warning:
                     if ignored:
-                        LOGGER.info('[Ignored warning] %s', line)
+                        LOGGER.debug('  [Ignored warning] %s', line)
                     else:
-                        LOGGER.warning('%s', line)
+                        LOGGER.warning('  %s', line)
                         has_unignored_warning = True
+
+        if self.build_status == BuildStatus.SUCCESS and has_unignored_warning:
+            self.build_comment = 'build succeeded with warnings'
+            if self.check_warnings:
+                self.build_status = BuildStatus.FAILED
 
         # for failed builds, print last few lines to help debug
         if self.build_status == BuildStatus.FAILED:
             # print last few lines to help debug
             LOGGER.error(
-                'Last %s lines from the build log "%s":',
+                '  Last %s lines from the build log "%s":',
                 self.LOG_DEBUG_LINES,
                 self.build_log_path,
             )
             for line in lines[-self.LOG_DEBUG_LINES :]:
-                LOGGER.error('%s', line)
-        # correct build status for originally successful builds
-        elif self.build_status == BuildStatus.SUCCESS:
-            if self.check_warnings and has_unignored_warning:
-                self.build_status = BuildStatus.FAILED
-                self.build_comment = 'build succeeded with warnings'
-            elif has_unignored_warning:
-                self.build_comment = 'build succeeded with warnings'
+                LOGGER.error('    %s', line)
 
     def _finalize(self) -> None:
         """
@@ -655,7 +653,7 @@ class App(BaseModel):
         map_file = find_first_match('*.map', self.build_path)
         if not map_file:
             LOGGER.warning(
-                '.map file not found. Cannot write size json to file: %s',
+                '  .map file not found. Cannot write size json to file: %s',
                 self.size_json_path,
             )
             return
@@ -710,13 +708,13 @@ class App(BaseModel):
     def write_size_json(self) -> None:
         if self.target in PREVIEW_TARGETS:
             # targets in preview may not yet have support in esp-idf-size
-            LOGGER.info('Skipping generation of size json for target %s as it is in preview.', self.target)
+            LOGGER.debug('  Skipping generation of size json for target %s as it is in preview.', self.target)
             return
 
         try:
             self._write_size_json()
         except Exception as e:
-            LOGGER.warning('Failed to generate size json: %s', e)
+            LOGGER.warning('  Failed to generate size json: %s', e)
 
     def to_json(self) -> str:
         return self.model_dump_json()

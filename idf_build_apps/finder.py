@@ -14,7 +14,7 @@ from .app import _existing_sdkconfig_files
 from .app import _sdkconfig_defaults_candidates
 from .app import _sdkconfig_target_from_match
 from .app import _sdkconfig_target_with_overrides
-from .args import FindArguments
+from .args import FindBuildArguments
 from .constants import ALL_TARGETS
 from .constants import BuildStatus
 from .utils import config_rules_from_str
@@ -117,7 +117,7 @@ def _get_apps_from_path(
     target: str,
     *,
     app_cls: t.Type[App] = CMakeApp,
-    args: FindArguments,
+    args: FindBuildArguments,
 ) -> t.List[App]:
     if not app_cls.is_app(path):
         LOGGER.debug('Skipping. %s is not an app', path)
@@ -180,7 +180,7 @@ def _find_apps(
     target: str,
     *,
     app_cls: t.Type[App] = CMakeApp,
-    args: FindArguments,
+    args: FindBuildArguments,
 ) -> t.List[App]:
     LOGGER.debug(
         'Looking for %s apps in %s%s with target %s',
