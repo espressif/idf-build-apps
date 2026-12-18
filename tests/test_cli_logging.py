@@ -46,7 +46,9 @@ def test_find_log_levels(flags, discovery, debug, tmp_path, monkeypatch, capsys)
 def test_find_json_does_not_mix_with_logs(tmp_path, monkeypatch, capsys):
     create_project('example', tmp_path)
     monkeypatch.setattr(
-        sys, 'argv', ['idf-build-apps', 'find', '-p', 'example', '--target', 'esp32', '-o', 'apps', '--output-format', 'json']
+        sys,
+        'argv',
+        ['idf-build-apps', 'find', '-p', 'example', '--target', 'esp32', '-o', 'apps', '--output-format', 'json'],
     )
     with pytest.raises(SystemExit) as exc_info:
         main()
@@ -91,15 +93,24 @@ def test_build_app_blocks(flags, tmp_path, monkeypatch, capsys):
         [
             'idf-build-apps',
             'build',
-            '-p', '01[foo]', '02', '03',
-            '--target', 'esp32',
+            '-p',
+            '01[foo]',
+            '02',
+            '03',
+            '--target',
+            'esp32',
             '--keep-going',
             '--include-all-apps',
-            '--manifest-files', 'manifest.yml',
-            '--build-log-filename', 'build.log',
-            '--ignore-warning-strs', 'ignored diagnostic',
-            '--modified-components', 'shared',
-            '--deactivate-dependency-driven-build-by-components', 'shared',
+            '--manifest-files',
+            'manifest.yml',
+            '--build-log-filename',
+            'build.log',
+            '--ignore-warning-strs',
+            'ignored diagnostic',
+            '--modified-components',
+            'shared',
+            '--deactivate-dependency-driven-build-by-components',
+            'shared',
             '--no-color',
             *flags,
         ],
@@ -119,13 +130,13 @@ def test_build_app_blocks(flags, tmp_path, monkeypatch, capsys):
         err = Path('progress.log').read_text()
 
     assert re.search(r'ERROR      Last 25 lines from the build log ".*build\.log":', err)
-    assert len(re.findall(r'ERROR        failure log detail$', err, re.M)) == 25
+    assert len(re.findall(r'ERROR        failure log detail$', err, re.MULTILINE)) == 25
     assert 'outside tail' not in err
     assert ('WARNING    warning: visible diagnostic' in err) == ('-qq' not in flags)
     assert ('WARNING    Build failed but keep_going=True, continuing with next app' in err) == ('-qq' not in flags)
     assert ('[Ignored warning]' in err) == ('-v' in flags)
     assert ('Writing build log to' in err) == ('-v' in flags)
-    assert not re.search(r'INFO\s*$', err, re.M)
+    assert not re.search(r'INFO\s*$', err, re.MULTILINE)
     if '-q' in flags or '-qq' in flags:
         assert '\n\n' not in err
         assert 'Building app:' not in err

@@ -23,9 +23,7 @@ _LEVEL_STYLES = {
     'ERROR': 'bold red',
     'CRITICAL': 'bold red',
 }
-_ANSI_ESCAPE = re.compile(
-    r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[ -/]*[@-Z\\-_])|[\x1b\x9b\x9d]'
-)
+_ANSI_ESCAPE = re.compile(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[ -/]*[@-Z\\-_])|[\x1b\x9b\x9d]')
 
 
 def create_console(stderr: bool = True, no_color: bool = False) -> Console:
@@ -88,9 +86,7 @@ def is_colored(*, stderr: bool = True) -> bool:
     return create_console(stderr=stderr).color_system is not None
 
 
-def setup_logging(
-    verbose: int = 0, log_file: t.Optional[str] = None, colored: bool = True, *, quiet: int = 0
-) -> None:
+def setup_logging(verbose: int = 0, log_file: t.Optional[str] = None, colored: bool = True, *, quiet: int = 0) -> None:
     """Log at INFO by default; net verbosity above zero enables DEBUG, -1 selects WARNING, and lower selects ERROR."""
     level = {1: logging.DEBUG, 0: logging.INFO, -1: logging.WARNING, -2: logging.ERROR}[
         max(-2, min(1, verbose - quiet))
@@ -123,7 +119,7 @@ def format_duration(seconds: float) -> str:
 
 def print_build_summary(apps: t.Iterable['App'], *, no_color: bool = False) -> None:
     console = create_console(stderr=False, no_color=no_color)
-    groups: t.Dict[BuildStatus, t.List['App']] = {}
+    groups: t.Dict[BuildStatus, t.List[App]] = {}
     for app in apps:
         groups.setdefault(app.build_status, []).append(app)
 

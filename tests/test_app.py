@@ -82,7 +82,12 @@ def failed_build_output(capsys):
             id='linker-region-overflow',
         ),
         pytest.param(
-            ['Starting tool', 'Traceback (most recent call last):', '  File "idf.py", line 7, in main', 'ValueError: x'],
+            [
+                'Starting tool',
+                'Traceback (most recent call last):',
+                '  File "idf.py", line 7, in main',
+                'ValueError: x',
+            ],
             2,
             26,
             id='python-traceback',

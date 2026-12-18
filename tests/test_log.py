@@ -33,7 +33,7 @@ def test_log_levels(options, expected, capsys):
     LOGGER.info('test message')
     LOGGER.warning('test message')
     LOGGER.error('test message')
-    assert re.findall(r'^\[\d\d:\d\d:\d\d\] ([A-Z]+) +test message$', capsys.readouterr().err, re.M) == expected
+    assert re.findall(r'^\[\d\d:\d\d:\d\d\] ([A-Z]+) +test message$', capsys.readouterr().err, re.MULTILINE) == expected
 
 
 @pytest.mark.parametrize(
