@@ -29,6 +29,7 @@ from .constants import IDF_VERSION_PATCH
 from .constants import PREVIEW_TARGETS
 from .constants import PROJECT_DESCRIPTION_JSON
 from .constants import BuildStatus
+from .log import strip_ansi
 from .manifest.manifest import DEFAULT_BUILD_TARGETS
 from .manifest.manifest import Manifest
 from .utils import BaseModel
@@ -41,6 +42,43 @@ from .utils import to_absolute_path
 from .utils import to_list
 
 LOGGER = logging.getLogger(__name__)
+
+_FAILURE_BLOCK_START = re.compile(r'^FAILED:\s|^CMake Error\b|^Traceback \(most recent call last\):')
+_FAILURE_DIAGNOSTIC = re.compile(
+    r':\s*(?:fatal )?error:\s|\bundefined reference to\b|\bmultiple definition of\b'
+    r'|\bcollect2: error:|\bld(?:\.exe)?:.*\berror:|\bregion .* overflowed by\b|\bwill not fit in region\b'
+    r'|^ERROR:\s|^ninja: error:|\*\*\* \[.*\] Error \d+',
+    re.IGNORECASE,
+)
+_FAILURE_FOOTER = re.compile(
+    r'^(?:ERROR:\s*)?(?:ninja: build stopped\b|(?:ninja|cmake) failed with exit code\b|-- Configuring incomplete\b)'
+    r'|^ERROR:\s*0 error(?:s|\(s\))?(?:\s|[.,;:]|$)',
+    re.IGNORECASE,
+)
+_NINJA_BLOCK_END = re.compile(r'^(?:\[\s*\d+/\d+\]|FAILED:\s|ninja: build stopped\b)')
+
+
+def _build_failure_excerpt(lines: t.Sequence[str], max_lines: int) -> t.Optional[t.Tuple[int, int]]:
+    # The tail already covers any diagnostics at or beyond this line.
+    for index in range(len(lines) - max_lines):
+        line = strip_ansi(lines[index])
+        if _FAILURE_FOOTER.match(line):
+            continue
+        if _FAILURE_BLOCK_START.match(line):
+            start = index
+        elif _FAILURE_DIAGNOSTIC.search(line):
+            start = max(0, index - min(2, max_lines - 1))
+        else:
+            continue
+
+        end = min(start + max_lines, len(lines))
+        if line.startswith('FAILED:'):
+            for next_index in range(index + 1, end):
+                if _NINJA_BLOCK_END.match(strip_ansi(lines[next_index])):
+                    end = next_index
+                    break
+        return start, end
+    return None
 
 
 def _sdkconfig_defaults_candidates(sdkconfig_defaults: t.Optional[str]) -> t.List[str]:
@@ -98,7 +136,7 @@ class App(BaseModel):
         re.MULTILINE | re.IGNORECASE,
     )
     # Log this many trailing lines from a failed build log, also
-    LOG_DEBUG_LINES: t.ClassVar[int] = 10
+    LOG_DEBUG_LINES: t.ClassVar[int] = 25
     # IGNORE_WARNING_REGEX is a regex for warnings to be ignored. Could be assigned later
     IGNORE_WARNS_REGEXES: t.ClassVar[t.List[t.Pattern]] = []
 
@@ -585,8 +623,10 @@ class App(BaseModel):
         # check warnings
         has_unignored_warning = False
         with open(self.build_log_path) as fr:
-            lines = [line.rstrip() for line in fr if line.rstrip()]
+            lines = [line.rstrip() for line in fr]
             for line in lines:
+                if not line:
+                    continue
                 is_error_or_warning, ignored = self.is_error_or_warning(line)
                 if is_error_or_warning:
                     if ignored:
@@ -600,15 +640,22 @@ class App(BaseModel):
             if self.check_warnings:
                 self.build_status = BuildStatus.FAILED
 
-        # for failed builds, print last few lines to help debug
         if self.build_status == BuildStatus.FAILED:
-            # print last few lines to help debug
-            LOGGER.error(
-                '  Last %s lines from the build log "%s":',
-                self.LOG_DEBUG_LINES,
-                self.build_log_path,
-            )
-            for line in lines[-self.LOG_DEBUG_LINES :]:
+            excerpt = _build_failure_excerpt(lines, self.LOG_DEBUG_LINES)
+            if excerpt is None:
+                LOGGER.error('  Last %s lines from the build log "%s":', self.LOG_DEBUG_LINES, self.build_log_path)
+                excerpt_lines = lines[-self.LOG_DEBUG_LINES :]
+            else:
+                start, end = excerpt
+                LOGGER.error(
+                    '  Build failure excerpt from "%s" (lines %d-%d of %d):',
+                    self.build_log_path,
+                    start + 1,
+                    end,
+                    len(lines),
+                )
+                excerpt_lines = lines[start:end]
+            for line in excerpt_lines:
                 LOGGER.error('    %s', line)
 
     def _finalize(self) -> None:

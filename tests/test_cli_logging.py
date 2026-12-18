@@ -75,7 +75,7 @@ def test_build_app_blocks(flags, tmp_path, monkeypatch, capsys):
 
     def fake_build(self, **_kwargs):
         if self.app_dir == '02':
-            Path(self.build_log_path).write_text('outside tail\n' + 'failure log detail\n' * 10)
+            Path(self.build_log_path).write_text('outside tail\n' + 'failure log detail\n' * 25)
             raise BuildError('mock compiler failure')
         subprocess_run(
             [sys.executable, '-c', r'print("\x1b[33mwarning: visible diagnostic\x1b[0m\nwarning: ignored diagnostic")'],
@@ -118,8 +118,8 @@ def test_build_app_blocks(flags, tmp_path, monkeypatch, capsys):
         assert err == ''
         err = Path('progress.log').read_text()
 
-    assert re.search(r'ERROR      Last 10 lines from the build log ".*build\.log":', err)
-    assert len(re.findall(r'ERROR        failure log detail$', err, re.M)) == 10
+    assert re.search(r'ERROR      Last 25 lines from the build log ".*build\.log":', err)
+    assert len(re.findall(r'ERROR        failure log detail$', err, re.M)) == 25
     assert 'outside tail' not in err
     assert ('WARNING    warning: visible diagnostic' in err) == ('-qq' not in flags)
     assert ('WARNING    Build failed but keep_going=True, continuing with next app' in err) == ('-qq' not in flags)
