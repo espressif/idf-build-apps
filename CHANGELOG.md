@@ -20,6 +20,28 @@
 </div>
 <hr>
 
+## v3.1.3 (2026-12-23)
+
+### ✨ New Features
+
+- improve build log readability and highlight root causes *(Fu Hanxi - b37d7d7)*
+
+### 🐛 Bug Fixes
+
+- **build**: match CMake warning headers in the default log regex *(Roland Dobai - 95bcc8f)*
+- manifest warning test *(Evgeny Torbin - 4ff758b)*
+
+### ⚡ Performance Improvements
+
+- **app**: write expanded sdkconfig files only when they change *(Fu Hanxi - 57616dd)*
+- **finder**: sort discovered apps only once *(Fu Hanxi - cd4f3a9)*
+- **utils**: compute app sort keys once per app *(Fu Hanxi - deaf971)*
+
+### 🏗️ Changes
+
+- remove per-version Python classifiers *(Fu Hanxi - d55124f)*
+
+
 ## v3.1.2 (2026-11-04)
 
 ### ✨ New Features
