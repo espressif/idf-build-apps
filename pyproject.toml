@@ -4,6 +4,7 @@ build-backend = "flit_core.buildapi"
 
 [project]
 name = "idf-build-apps"
+version = "3.1.3"
 authors = [
     {name = "Fu Hanxi", email = "fuhanxi@espressif.com"}
 ]
@@ -13,7 +14,7 @@ classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Programming Language :: Python :: 3",
 ]
-dynamic = ["version", "description"]
+dynamic = ["description"]
 requires-python = ">=3.10"
 
 dependencies = [
@@ -57,19 +58,16 @@ idf-build-apps = "idf_build_apps:main.main"
 
 [tool.commitizen]
 name = "czespressif"
-version = "3.1.3"
 
+annotated_tag = true
 tag_format = "v$version"
 version_scheme = "pep440"
+version_provider = "pep621"
 
 update_changelog_on_bump = true
 changelog_merge_prerelease = true
 
 types_in_changelog = ["BREAKING CHANGE", "feat", "fix", "refactor", "change", "perf", "docs"]
-
-version_files = [
-    "idf_build_apps/__init__.py",
-]
 
 [tool.coverage.paths]
 idf_build_apps = ["idf_build_apps/", "**/idf_build_apps/"]
