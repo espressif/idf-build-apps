@@ -43,6 +43,12 @@ from .utils import to_list
 
 LOGGER = logging.getLogger(__name__)
 
+# Match complete CMake headers, not prose from message(NOTICE) that starts with "CMake Warning".
+_CMAKE_DIAGNOSTIC_HEADER = re.compile(
+    r'^CMake (?:Deprecation |Internal )?(?:Warning|Error)(?: \([\w -]+\))?'
+    r'(?: at .+:(?:\d+|DEFERRED)(?: \(\w+\))?| in .+)?:$',
+    re.IGNORECASE,
+)
 _FAILURE_BLOCK_START = re.compile(r'^FAILED:\s|^CMake Error\b|^Traceback \(most recent call last\):')
 _FAILURE_DIAGNOSTIC = re.compile(
     r':\s*(?:fatal )?error:\s|\bundefined reference to\b|\bmultiple definition of\b'
@@ -56,6 +62,17 @@ _FAILURE_FOOTER = re.compile(
     re.IGNORECASE,
 )
 _NINJA_BLOCK_END = re.compile(r'^(?:\[\s*\d+/\d+\]|FAILED:\s|ninja: build stopped\b)')
+
+
+def _cmake_diagnostic_text(lines: t.Sequence[str], start: int) -> str:
+    end = start + 1
+    for index in range(end, len(lines)):
+        line = lines[index]
+        if line.startswith((' ', '\t')) or line == 'Call Stack (most recent call first):':
+            end = index + 1
+        elif line or index != end:
+            break
+    return '\n'.join('  ' + line if line else '' for line in lines[start:end])
 
 
 def _build_failure_excerpt(lines: t.Sequence[str], max_lines: int) -> t.Optional[t.Tuple[int, int]]:
@@ -125,14 +142,8 @@ class App(BaseModel):
     # could be assigned later, used for filtering out apps by supported_targets
     MANIFEST: t.ClassVar[t.Optional[Manifest]] = None
     # This RE will match GCC errors and many other fatal build errors and warnings as well.
-    # CMake puts a category or a location between the keyword and the colon, for example
-    # "CMake Warning (dev) at CMakeLists.txt:5 (message):", so its headers need their own alternative.
-    # That alternative follows the whole header up to the colon ending the line, because
-    # message(NOTICE) can print any text starting with "CMake Warning" on a build that succeeds.
     LOG_ERROR_WARNING_REGEX: t.ClassVar[t.Pattern] = re.compile(
-        r'(?:error|warning):'
-        r'|^CMake (?:Deprecation |Internal )?(?:Warning|Error)(?: \([\w -]+\))?'
-        r'(?: at .+:(?:\d+|DEFERRED)(?: \(\w+\))?| in .+)?:$',
+        rf'(?:error|warning):|{_CMAKE_DIAGNOSTIC_HEADER.pattern}',
         re.MULTILINE | re.IGNORECASE,
     )
     # Log this many trailing lines from a failed build log, also
@@ -628,21 +639,20 @@ class App(BaseModel):
         has_unignored_warning = False
         with open(self.build_log_path) as fr:
             lines = [line.rstrip() for line in fr]
-            for line in lines:
-                if not line:
-                    continue
-                is_error_or_warning, ignored = self.is_error_or_warning(line)
-                if is_error_or_warning:
-                    if ignored:
-                        LOGGER.debug('  [Ignored warning] %s', line)
-                    else:
-                        LOGGER.warning('  %s', line)
-                        has_unignored_warning = True
-
-        if self.build_status == BuildStatus.SUCCESS and has_unignored_warning:
-            self.build_comment = 'build succeeded with warnings'
-            if self.check_warnings:
-                self.build_status = BuildStatus.FAILED
+        for index, line in enumerate(lines):
+            if not line:
+                continue
+            is_error_or_warning, ignored = self.is_error_or_warning(line)
+            if not is_error_or_warning:
+                continue
+            if ignored:
+                LOGGER.debug('  [Ignored warning] %s', line)
+            else:
+                if _CMAKE_DIAGNOSTIC_HEADER.match(line):
+                    LOGGER.warning('%s', _cmake_diagnostic_text(lines, index))
+                else:
+                    LOGGER.warning('  %s', line)
+                has_unignored_warning = True
 
         if self.build_status == BuildStatus.FAILED:
             excerpt = _build_failure_excerpt(lines, self.LOG_DEBUG_LINES)
@@ -661,6 +671,14 @@ class App(BaseModel):
                 excerpt_lines = lines[start:end]
             for line in excerpt_lines:
                 LOGGER.error('    %s', line)
+        elif self.build_status == BuildStatus.SUCCESS and has_unignored_warning:
+            self.build_comment = 'build succeeded with warnings'
+            if self.check_warnings:
+                self.build_status = BuildStatus.FAILED
+                LOGGER.error(
+                    '  Build succeeded, but warnings failed the check. See build log "%s".',
+                    self.build_log_path,
+                )
 
     def _finalize(self) -> None:
         """
