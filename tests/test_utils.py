@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
 # SPDX-License-Identifier: Apache-2.0
 import os
+import typing as t
 from pathlib import Path
 
 import pytest
@@ -155,3 +156,31 @@ def test_base_model_hashable():
     assert hash(a) == hash(b)
     s = {a, b}
     assert len(s) == 1
+
+
+def test_base_model_ordering(tmp_path):
+    class Foo(BaseModel):
+        path: str
+        name: t.Optional[str] = None
+        comment: str = ''
+
+        __EQ_IGNORE_FIELDS__ = ['comment']
+        __EQ_TUNE_FIELDS__ = {'path': lambda x: os.path.realpath(os.path.expanduser(x))}
+
+    link = tmp_path / 'link'
+    link.symlink_to(tmp_path / 'b')
+
+    items = [
+        Foo(path=str(tmp_path / 'b'), name='z'),
+        Foo(path=str(link), name='a', comment='zzz'),
+        Foo(path=str(tmp_path / 'a'), name='z'),
+        Foo(path=str(tmp_path / 'b'), name=None),
+    ]
+
+    assert [(os.path.basename(i.path), i.name) for i in sorted(items)] == [
+        ('a', 'z'),
+        ('b', None),
+        ('link', 'a'),
+        ('b', 'z'),
+    ]
+    assert not Foo(path='a', comment='x') < Foo(path='a', comment='y')

@@ -344,25 +344,23 @@ class BaseModel(_BaseModel):
     __EQ_IGNORE_FIELDS__: t.List[str] = []
     __EQ_TUNE_FIELDS__: t.Dict[str, t.Callable[[t.Any], t.Any]] = {}
 
-    def __lt__(self, other: t.Any) -> bool:
-        if isinstance(other, self.__class__):
-            for k in self.model_dump():
-                if k in self.__EQ_IGNORE_FIELDS__:
-                    continue
-
-                self_attr = getattr(self, k, '') or ''
-                other_attr = getattr(other, k, '') or ''
-
-                if k in self.__EQ_TUNE_FIELDS__:
-                    self_attr = str(self.__EQ_TUNE_FIELDS__[k](self_attr))
-                    other_attr = str(self.__EQ_TUNE_FIELDS__[k](other_attr))
-
-                if self_attr != other_attr:
-                    return self_attr < other_attr
-
+    def _sort_key(self) -> t.List[t.Any]:
+        key = []
+        for k in self.model_dump():
+            if k in self.__EQ_IGNORE_FIELDS__:
                 continue
 
-            return False
+            attr = getattr(self, k, '') or ''
+            if k in self.__EQ_TUNE_FIELDS__:
+                attr = str(self.__EQ_TUNE_FIELDS__[k](attr))
+
+            key.append(attr)
+
+        return key
+
+    def __lt__(self, other: t.Any) -> bool:
+        if isinstance(other, self.__class__):
+            return self._sort_key() < other._sort_key()
 
         return NotImplemented
 
