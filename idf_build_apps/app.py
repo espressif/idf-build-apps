@@ -29,6 +29,7 @@ from .constants import IDF_VERSION_PATCH
 from .constants import PREVIEW_TARGETS
 from .constants import PROJECT_DESCRIPTION_JSON
 from .constants import BuildStatus
+from .log import strip_ansi
 from .manifest.manifest import DEFAULT_BUILD_TARGETS
 from .manifest.manifest import Manifest
 from .utils import BaseModel
@@ -41,6 +42,43 @@ from .utils import to_absolute_path
 from .utils import to_list
 
 LOGGER = logging.getLogger(__name__)
+
+_FAILURE_BLOCK_START = re.compile(r'^FAILED:\s|^CMake Error\b|^Traceback \(most recent call last\):')
+_FAILURE_DIAGNOSTIC = re.compile(
+    r':\s*(?:fatal )?error:\s|\bundefined reference to\b|\bmultiple definition of\b'
+    r'|\bcollect2: error:|\bld(?:\.exe)?:.*\berror:|\bregion .* overflowed by\b|\bwill not fit in region\b'
+    r'|^ERROR:\s|^ninja: error:|\*\*\* \[.*\] Error \d+',
+    re.IGNORECASE,
+)
+_FAILURE_FOOTER = re.compile(
+    r'^(?:ERROR:\s*)?(?:ninja: build stopped\b|(?:ninja|cmake) failed with exit code\b|-- Configuring incomplete\b)'
+    r'|^ERROR:\s*0 error(?:s|\(s\))?(?:\s|[.,;:]|$)',
+    re.IGNORECASE,
+)
+_NINJA_BLOCK_END = re.compile(r'^(?:\[\s*\d+/\d+\]|FAILED:\s|ninja: build stopped\b)')
+
+
+def _build_failure_excerpt(lines: t.Sequence[str], max_lines: int) -> t.Optional[t.Tuple[int, int]]:
+    # The tail already covers any diagnostics at or beyond this line.
+    for index in range(len(lines) - max_lines):
+        line = strip_ansi(lines[index])
+        if _FAILURE_FOOTER.match(line):
+            continue
+        if _FAILURE_BLOCK_START.match(line):
+            start = index
+        elif _FAILURE_DIAGNOSTIC.search(line):
+            start = max(0, index - min(2, max_lines - 1))
+        else:
+            continue
+
+        end = min(start + max_lines, len(lines))
+        if line.startswith('FAILED:'):
+            for next_index in range(index + 1, end):
+                if _NINJA_BLOCK_END.match(strip_ansi(lines[next_index])):
+                    end = next_index
+                    break
+        return start, end
+    return None
 
 
 def _sdkconfig_defaults_candidates(sdkconfig_defaults: t.Optional[str]) -> t.List[str]:
@@ -508,7 +546,7 @@ class App(BaseModel):
                 os.unlink(self.build_log_path)
         elif not self.dry_run:
             os.makedirs(os.path.dirname(self.build_log_path), exist_ok=True)
-        LOGGER.info('Writing build log to %s', self.build_log_path)
+        LOGGER.debug('  Writing build log to %s', self.build_log_path)
 
         if self.dry_run:
             self.build_status = BuildStatus.SKIPPED
@@ -567,7 +605,7 @@ class App(BaseModel):
                     os.path.join(self.build_path, 'sdkconfig'),
                 )
             except Exception as e:
-                LOGGER.warning('Copy sdkconfig file from failed: %s', e)
+                LOGGER.warning('  Copy sdkconfig file from failed: %s', e)
             else:
                 LOGGER.debug('Copied sdkconfig file from %s to %s', self.work_dir, self.build_path)
 
@@ -579,39 +617,46 @@ class App(BaseModel):
             self.write_size_json()
 
         if not os.path.isfile(self.build_log_path):
-            LOGGER.warning(f'{self.build_log_path} does not exist. Skipping post build actions...')
+            LOGGER.warning('  %s does not exist. Skipping post build actions...', self.build_log_path)
             return
 
         # check warnings
         has_unignored_warning = False
         with open(self.build_log_path) as fr:
-            lines = [line.rstrip() for line in fr if line.rstrip()]
+            lines = [line.rstrip() for line in fr]
             for line in lines:
+                if not line:
+                    continue
                 is_error_or_warning, ignored = self.is_error_or_warning(line)
                 if is_error_or_warning:
                     if ignored:
-                        LOGGER.info('[Ignored warning] %s', line)
+                        LOGGER.debug('  [Ignored warning] %s', line)
                     else:
-                        LOGGER.warning('%s', line)
+                        LOGGER.warning('  %s', line)
                         has_unignored_warning = True
 
-        # for failed builds, print last few lines to help debug
-        if self.build_status == BuildStatus.FAILED:
-            # print last few lines to help debug
-            LOGGER.error(
-                'Last %s lines from the build log "%s":',
-                self.LOG_DEBUG_LINES,
-                self.build_log_path,
-            )
-            for line in lines[-self.LOG_DEBUG_LINES :]:
-                LOGGER.error('%s', line)
-        # correct build status for originally successful builds
-        elif self.build_status == BuildStatus.SUCCESS:
-            if self.check_warnings and has_unignored_warning:
+        if self.build_status == BuildStatus.SUCCESS and has_unignored_warning:
+            self.build_comment = 'build succeeded with warnings'
+            if self.check_warnings:
                 self.build_status = BuildStatus.FAILED
-                self.build_comment = 'build succeeded with warnings'
-            elif has_unignored_warning:
-                self.build_comment = 'build succeeded with warnings'
+
+        if self.build_status == BuildStatus.FAILED:
+            excerpt = _build_failure_excerpt(lines, self.LOG_DEBUG_LINES)
+            if excerpt is None:
+                LOGGER.error('  Last %s lines from the build log "%s":', self.LOG_DEBUG_LINES, self.build_log_path)
+                excerpt_lines = lines[-self.LOG_DEBUG_LINES :]
+            else:
+                start, end = excerpt
+                LOGGER.error(
+                    '  Build failure excerpt from "%s" (lines %d-%d of %d):',
+                    self.build_log_path,
+                    start + 1,
+                    end,
+                    len(lines),
+                )
+                excerpt_lines = lines[start:end]
+            for line in excerpt_lines:
+                LOGGER.error('    %s', line)
 
     def _finalize(self) -> None:
         """
@@ -655,7 +700,7 @@ class App(BaseModel):
         map_file = find_first_match('*.map', self.build_path)
         if not map_file:
             LOGGER.warning(
-                '.map file not found. Cannot write size json to file: %s',
+                '  .map file not found. Cannot write size json to file: %s',
                 self.size_json_path,
             )
             return
@@ -710,13 +755,13 @@ class App(BaseModel):
     def write_size_json(self) -> None:
         if self.target in PREVIEW_TARGETS:
             # targets in preview may not yet have support in esp-idf-size
-            LOGGER.info('Skipping generation of size json for target %s as it is in preview.', self.target)
+            LOGGER.debug('  Skipping generation of size json for target %s as it is in preview.', self.target)
             return
 
         try:
             self._write_size_json()
         except Exception as e:
-            LOGGER.warning('Failed to generate size json: %s', e)
+            LOGGER.warning('  Failed to generate size json: %s', e)
 
     def to_json(self) -> str:
         return self.model_dump_json()

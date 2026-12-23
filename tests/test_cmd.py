@@ -186,7 +186,8 @@ def test_build_include_all_apps(tmp_path, monkeypatch, capsys):
         main()
 
     out, err = capsys.readouterr()
-    assert err == ''
+    assert 'Processing ' in err
+    assert 'Generated build junit report at:' in err
     assert 'Disabled the following apps' in out
     assert out.count('Disabled by manifest rule: IDF_TARGET == "esp32"') == 1
 

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import os
 import re
+from pathlib import Path
 from typing import Literal
 
 import pytest
@@ -10,7 +11,114 @@ from pydantic import ValidationError
 from idf_build_apps import AppDeserializer
 from idf_build_apps import CMakeApp
 from idf_build_apps import MakeApp
+from idf_build_apps import setup_logging
+from idf_build_apps.constants import BuildStatus
 from idf_build_apps.main import json_to_app
+
+
+@pytest.fixture
+def failed_build_output(capsys):
+    def run(lines):
+        setup_logging(quiet=2, colored=False)
+        app = CMakeApp('project', 'esp32', build_log_filename='build.log')
+        log_path = Path(app.build_log_path)
+        log_path.parent.mkdir(parents=True)
+        log_path.write_text('\n'.join(lines) + '\n')
+        app.build_status = BuildStatus.FAILED
+        app._post_build()
+        return [line.partition(' ERROR    ')[2] for line in capsys.readouterr().err.splitlines()]
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ('prefix', 'start', 'end'),
+    [
+        pytest.param(
+            [
+                'ERROR: ninja failed with exit code 1',
+                '[1/200] Building C object main.c.o',
+                '\x1b[31mFAILED: main.c.o\x1b[0m',
+                'cc -c main.c',
+                'main.c:3:7: error: expected expression',
+                '[2/200] Building C object other.c.o',
+            ],
+            3,
+            5,
+            id='ninja-failed-job',
+        ),
+        pytest.param(
+            [
+                'ERROR: cmake failed with exit code 1',
+                '',
+                'CMake Error at CMakeLists.txt:5 (message):',
+                '  Required component was not found.',
+                '-- Configuring incomplete, errors occurred!',
+            ],
+            3,
+            27,
+            id='cmake-with-physical-line-numbers',
+        ),
+        pytest.param(
+            [
+                '[10/200] Linking firmware.elf',
+                'xtensa-esp-elf-gcc main.o -o firmware.elf',
+                'ld: main.o: undefined reference to `driver_init`',
+                'collect2: error: ld returned 1 exit status',
+            ],
+            1,
+            25,
+            id='linker-context',
+        ),
+        pytest.param(
+            [
+                '[10/200] Linking firmware.elf',
+                'xtensa-esp-elf-gcc main.o -o firmware.elf',
+                "ld: region 'iram0_0_seg' overflowed by 120 bytes",
+                'collect2: error: ld returned 1 exit status',
+            ],
+            1,
+            25,
+            id='linker-region-overflow',
+        ),
+        pytest.param(
+            [
+                'Starting tool',
+                'Traceback (most recent call last):',
+                '  File "idf.py", line 7, in main',
+                'ValueError: x',
+            ],
+            2,
+            26,
+            id='python-traceback',
+        ),
+    ],
+)
+def test_failed_build_prints_root_cause_excerpt(failed_build_output, prefix, start, end):
+    lines = prefix + [f'[{index}/200] Building other jobs' for index in range(10, 125)]
+    lines += ['ninja: build stopped: subcommand failed.', 'ninja failed with exit code 1']
+
+    header, *excerpt = failed_build_output(lines)
+    assert header == f'  Build failure excerpt from "project/build/build.log" (lines {start}-{end} of {len(lines)}):'
+    assert excerpt == ['    ' + line.replace('\x1b[31m', '').replace('\x1b[0m', '') for line in lines[start - 1 : end]]
+    assert len(excerpt) <= 25
+
+
+@pytest.mark.parametrize(
+    'lines',
+    [
+        ['main.c:1:2: fatal error: missing header', 'ninja: build stopped'],
+        ['Building other targets'] * 30 + ['ninja: error: unable to open build.ninja', 'ninja failed with exit code 1'],
+        ['ERROR: 0 errors', 'ERROR: 0 error(s)', 'ERROR: cmake failed with exit code 1']
+        + ['Building other targets'] * 30
+        + ['-- Configuring incomplete, errors occurred!'],
+    ],
+    ids=['short-log', 'anchor-in-tail', 'wrappers-and-zero-errors'],
+)
+def test_failed_build_falls_back_to_last_25_lines(failed_build_output, lines):
+    header, *excerpt = failed_build_output(lines)
+    assert header == '  Last 25 lines from the build log "project/build/build.log":'
+    assert excerpt == ['    ' + line for line in lines[-25:]]
 
 
 def test_serialization():
