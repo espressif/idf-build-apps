@@ -65,6 +65,27 @@ def test_find_app_configs_target_overrides(tmp_path, monkeypatch):
     assert find_app_configs(str(tmp_path), rules, target='esp32c3') == []
 
 
+def test_find_apps_returns_sorted_apps(tmp_path):
+    for name in ('zeta', 'alpha', 'mid'):
+        create_project(name, tmp_path)
+    (tmp_path / 'mid' / 'sdkconfig.ci.b').write_text('', encoding='utf8')
+    (tmp_path / 'mid' / 'sdkconfig.ci.a').write_text('', encoding='utf8')
+
+    apps = find_apps(
+        str(tmp_path),
+        'esp32',
+        recursive=True,
+        config_rules=['sdkconfig.ci.*=', '=default'],
+    )
+
+    assert [(os.path.basename(app.app_dir), app.config_name) for app in apps] == [
+        ('alpha', 'default'),
+        ('mid', 'a'),
+        ('mid', 'b'),
+        ('zeta', 'default'),
+    ]
+
+
 class TestFindWithManifest:
     def test_manifest_rootpath_chdir(self, capsys, tmp_path):
         test_dir = tmp_path / 'examples' / 'get-started'

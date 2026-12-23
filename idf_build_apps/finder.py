@@ -172,7 +172,7 @@ def _get_apps_from_path(
             LOGGER.debug('Found app: %s', app)
             apps.append(app)
 
-    return sorted(apps)
+    return apps
 
 
 def _find_apps(
