@@ -101,7 +101,7 @@ def find_apps(
 
     LOGGER.info('Found %d apps in total in %s', len(apps), format_duration(perf_counter() - start))
 
-    return sorted(apps)
+    return sorted(apps, key=lambda app: app._sort_key())
 
 
 def build_apps(

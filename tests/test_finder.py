@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -63,6 +64,27 @@ def test_find_app_configs_target_overrides(tmp_path, monkeypatch):
         (str(tmp_path / 'sdkconfig.ci.release'), 'release')
     ]
     assert find_app_configs(str(tmp_path), rules, target='esp32c3') == []
+
+
+def test_find_apps_returns_sorted_apps(tmp_path):
+    for name in ('zeta', 'alpha', 'mid'):
+        create_project(name, tmp_path)
+    (tmp_path / 'mid' / 'sdkconfig.ci.b').write_text('', encoding='utf8')
+    (tmp_path / 'mid' / 'sdkconfig.ci.a').write_text('', encoding='utf8')
+
+    apps = find_apps(
+        str(tmp_path),
+        'esp32',
+        recursive=True,
+        config_rules=['sdkconfig.ci.*=', '=default'],
+    )
+
+    assert [(os.path.basename(app.app_dir), app.config_name) for app in apps] == [
+        ('alpha', 'default'),
+        ('mid', 'a'),
+        ('mid', 'b'),
+        ('zeta', 'default'),
+    ]
 
 
 class TestFindWithManifest:
@@ -611,6 +633,29 @@ class TestFindWithSdkconfigFiles:
         monkeypatch.setenv('TEST_TARGET', 'esp32s2')
         apps = find_apps('test1', 'esp32', recursive=True, config_rules_str='sdkconfig.ci.*=')
         assert len(apps) == 0
+
+    def test_sdkconfig_expansion_writes_only_changed_files(self, tmp_path, monkeypatch):
+        create_project('test1', tmp_path)
+        app_dir = tmp_path / 'test1'
+        (app_dir / 'sdkconfig.defaults').write_text('CONFIG_A=1\n', encoding='utf8')
+        (app_dir / 'sdkconfig.ci.foo').write_text('CONFIG_B=${TEST_VALUE}\nCONFIG_C=3\n', encoding='utf8')
+        monkeypatch.setenv('TEST_VALUE', '2')
+
+        apps = find_apps(str(tmp_path), 'esp32', recursive=True, config_rules_str='sdkconfig.ci.*=')
+
+        assert len(apps) == 1
+        defaults_file, expanded_file = apps[0].sdkconfig_files
+        assert defaults_file == str(app_dir / 'sdkconfig.defaults')
+        assert Path(expanded_file).read_text(encoding='utf8') == 'CONFIG_B=2\nCONFIG_C=3\n'
+        assert [p.name for p in Path(expanded_file).parent.iterdir()] == ['sdkconfig.ci.foo']
+
+        (app_dir / 'sdkconfig.ci.foo').write_text('CONFIG_B=2\n', encoding='utf8')
+        shutil.rmtree(app_dir / 'expanded_sdkconfig_files')
+
+        apps = find_apps(str(tmp_path), 'esp32', recursive=True, config_rules_str='sdkconfig.ci.*=')
+
+        assert apps[0].sdkconfig_files == [str(app_dir / 'sdkconfig.defaults'), str(app_dir / 'sdkconfig.ci.foo')]
+        assert not (app_dir / 'expanded_sdkconfig_files').exists()
 
     def test_with_sdkconfig_override(self, tmp_path):
         create_project('test1', tmp_path)
