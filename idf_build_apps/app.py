@@ -381,56 +381,60 @@ class App(BaseModel):
         sdkconfig_files_defined_target: t.Optional[str] = None
 
         # put the expanded variable files in a temporary directory
-        # will remove if the content is the same as the original one
+        # only files whose content changed are written
         expanded_dir = os.path.join(self.work_dir, 'expanded_sdkconfig_files', os.path.basename(self.build_dir))
-        os.makedirs(expanded_dir, exist_ok=True)
+        expanded_dir_created = False
 
         for f in _existing_sdkconfig_files(self.app_dir, self.sdkconfig_defaults_candidates, self.sdkconfig_path):
+            with open(f) as fr:
+                original_lines = fr.readlines()
+
+            expanded_lines = []
+            for line in original_lines:
+                line = os.path.expandvars(line)
+
+                m = self.SDKCONFIG_LINE_REGEX.match(line)
+                if m:
+                    key, value = m.group(1), m.group(2)
+                    if _sdkconfig_target_from_match(m) is not None:
+                        sdkconfig_files_defined_target = value
+
+                    if isinstance(self, CMakeApp):
+                        if key in self.SDKCONFIG_TEST_OPTS:
+                            self.cmake_vars[key] = value
+                            continue
+                        if key in self.SDKCONFIG_IGNORE_OPTS:
+                            continue
+
+                expanded_lines.append(line)
+
+            if expanded_lines == original_lines:
+                LOGGER.debug('Use sdkconfig file %s', f)
+                real_sdkconfig_files.append(f)
+                continue
+
             expanded_fp = os.path.join(expanded_dir, os.path.basename(f))
-            with open(f) as fr, open(expanded_fp, 'w') as fw:
-                for line in fr:
-                    line = os.path.expandvars(line)
+            os.makedirs(expanded_dir, exist_ok=True)
+            expanded_dir_created = True
+            with open(expanded_fp, 'w') as fw:
+                fw.writelines(expanded_lines)
 
-                    m = self.SDKCONFIG_LINE_REGEX.match(line)
-                    if m:
-                        key, value = m.group(1), m.group(2)
-                        if _sdkconfig_target_from_match(m) is not None:
-                            sdkconfig_files_defined_target = value
+            LOGGER.debug('Expand sdkconfig file %s to %s', f, expanded_fp)
+            real_sdkconfig_files.append(expanded_fp)
+            # copy the related target-specific sdkconfig files
+            par_dir = os.path.abspath(os.path.join(f, '..'))
+            for target_specific_file in (
+                os.path.join(par_dir, str(p)) for p in Path(par_dir).glob(os.path.basename(f) + f'.{self.target}')
+            ):
+                LOGGER.debug('Copy target-specific sdkconfig file %s to %s', target_specific_file, expanded_dir)
+                shutil.copy(target_specific_file, expanded_dir)
 
-                        if isinstance(self, CMakeApp):
-                            if key in self.SDKCONFIG_TEST_OPTS:
-                                self.cmake_vars[key] = value
-                                continue
-                            if key in self.SDKCONFIG_IGNORE_OPTS:
-                                continue
-
-                    fw.write(line)
-
-            with open(f) as fr, open(expanded_fp) as new_fr:
-                if fr.read() == new_fr.read():
-                    LOGGER.debug('Use sdkconfig file %s', f)
-                    try:
-                        os.unlink(expanded_fp)
-                    except OSError:
-                        LOGGER.debug('Failed to remove file %s', expanded_fp)
-                    real_sdkconfig_files.append(f)
-                else:
-                    LOGGER.debug('Expand sdkconfig file %s to %s', f, expanded_fp)
-                    real_sdkconfig_files.append(expanded_fp)
-                    # copy the related target-specific sdkconfig files
-                    par_dir = os.path.abspath(os.path.join(f, '..'))
-                    for target_specific_file in (
-                        os.path.join(par_dir, str(p))
-                        for p in Path(par_dir).glob(os.path.basename(f) + f'.{self.target}')
-                    ):
-                        LOGGER.debug('Copy target-specific sdkconfig file %s to %s', target_specific_file, expanded_dir)
-                        shutil.copy(target_specific_file, expanded_dir)
-
-        try:
-            os.rmdir(expanded_dir)
-            os.rmdir(os.path.join(self.work_dir, 'expanded_sdkconfig_files'))
-        except OSError:
-            pass
+        if expanded_dir_created:
+            try:
+                os.rmdir(expanded_dir)
+                os.rmdir(os.path.join(self.work_dir, 'expanded_sdkconfig_files'))
+            except OSError:
+                pass
 
         if SESSION_ARGS.override_sdkconfig_file_path:
             real_sdkconfig_files.append(SESSION_ARGS.override_sdkconfig_file_path)
