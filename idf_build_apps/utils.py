@@ -16,6 +16,9 @@ from pathlib import Path
 from packaging.version import Version
 from pydantic import BaseModel as _BaseModel
 
+from .log import is_colored
+from .log import strip_ansi
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -179,6 +182,7 @@ def subprocess_run(
         subprocess_env.update(additional_env_dict)
 
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=subprocess_env, **kwargs)
+    colored = log_terminal and is_colored(stderr=False)
 
     def _log_stdout(fs: t.Optional[t.IO[str]] = None):
         if p.stdout:
@@ -187,7 +191,7 @@ def subprocess_run(
                     line = line.decode('utf-8')
 
                 if log_terminal:
-                    sys.stdout.write(line)
+                    sys.stdout.write(line if colored else strip_ansi(line))
 
                 if fs:
                     fs.write(line)
