@@ -147,3 +147,61 @@ def test_build_app_blocks(flags, tmp_path, monkeypatch, capsys):
         assert err.count('Build all apps since modified components') == 1
     if '-v' in flags:
         assert err.count('Using default SUPPORTED_TARGETS') == 1
+
+
+@pytest.mark.parametrize('flags', [[], ['-qq']])
+def test_build_warning_failure_shows_diagnostic_instead_of_successful_build_tail(flags, tmp_path, monkeypatch, capsys):
+    create_project('example', tmp_path)
+
+    def fake_build(self, **_kwargs):
+        Path(self.build_log_path).write_text(
+            'CMake Warning at component_validation.cmake:106 (message):\n'
+            '  A private include directory belongs to another component.\n'
+            '\n'
+            '  Check the component dependency declaration.\n'
+            'Call Stack (most recent call first):\n'
+            '  CMakeLists.txt:78 (__component_validation_run_checks)\n\n'
+            'CMake Warning at ignored.cmake:4 (message):\n'
+            '  This warning was explicitly ignored.\n\n'
+            '-- Configuring done\n'
+            + '[1/1] Generating binary image\n' * 26
+            + 'Project build complete. To flash, run:\n'
+        )
+        self.build_status = BuildStatus.SUCCESS
+
+    monkeypatch.setattr(CMakeApp, '_build', fake_build)
+    monkeypatch.setattr(
+        sys,
+        'argv',
+        [
+            'idf-build-apps',
+            'build',
+            '-p',
+            'example',
+            '--target',
+            'esp32',
+            '--default-build-targets',
+            'esp32',
+            '--check-warnings',
+            '--ignore-warning-strs',
+            'ignored.cmake',
+            '--build-log-filename',
+            'build.log',
+            '--no-color',
+            *flags,
+        ],
+    )
+    with pytest.raises(SystemExit) as exc_info:
+        main()
+    assert exc_info.value.code == 1
+
+    out, err = capsys.readouterr()
+    assert 'build succeeded with warnings' in out
+    assert 'Build succeeded, but warnings failed the check' in err
+    assert ('WARNING    CMake Warning at component_validation.cmake:106 (message):' in err) == (not flags)
+    assert ('A private include directory belongs to another component.' in err) == (not flags)
+    assert ('Check the component dependency declaration.' in err) == (not flags)
+    assert ('CMakeLists.txt:78 (__component_validation_run_checks)' in err) == (not flags)
+    assert 'This warning was explicitly ignored.' not in err
+    assert 'Last 25 lines' not in err
+    assert 'Project build complete' not in err

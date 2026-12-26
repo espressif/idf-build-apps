@@ -37,7 +37,9 @@ You may use `--check-warnings` to enable this check. If any warning is captured 
 
 By default, lines containing ``error:`` or ``warning:`` (case-insensitive) and CMake diagnostic headers such as ``CMake Warning (dev) at CMakeLists.txt:5 (message):`` are treated as errors or warnings. You may use `--fail-on-log-regex` to customize this pattern.
 
-On failure, the build log excerpt shows up to 25 lines around the first recognizable error. If that error is already near the end, or none is recognized, the excerpt shows the last 25 lines instead.
+CMake diagnostics are logged with their message text, not just the header. If the build succeeds but fails the warning check, the log reports that result without printing the successful build's tail.
+
+If the build command itself fails, the build log excerpt shows up to 25 lines around the first recognizable error. If that error is already near the end, or none is recognized, the excerpt shows the last 25 lines instead.
 
 ***************************
  ``build`` With Debug Mode
