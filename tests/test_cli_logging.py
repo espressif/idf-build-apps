@@ -155,13 +155,13 @@ def test_build_warning_failure_shows_diagnostic_instead_of_successful_build_tail
 
     def fake_build(self, **_kwargs):
         Path(self.build_log_path).write_text(
-            'CMake Warning at component_validation.cmake:106 (message):\n'
-            '  A private include directory belongs to another component.\n'
+            'CMake Deprecation Warning at component/CMakeLists.txt:1 (cmake_minimum_required):\n'
+            '  Compatibility with CMake < 3.10 will be removed from a future version of CMake.\n'
             '\n'
-            '  Check the component dependency declaration.\n'
+            '  Update the VERSION argument <min> value.\n'
             'Call Stack (most recent call first):\n'
-            '  CMakeLists.txt:78 (__component_validation_run_checks)\n\n'
-            'CMake Warning at ignored.cmake:4 (message):\n'
+            '  CMakeLists.txt:78 (add_subdirectory)\n\n'
+            'CMake Warning at ignored.cmake:4 (find_package):\n'
             '  This warning was explicitly ignored.\n\n'
             '-- Configuring done\n'
             + '[1/1] Generating binary image\n' * 26
@@ -198,10 +198,12 @@ def test_build_warning_failure_shows_diagnostic_instead_of_successful_build_tail
     out, err = capsys.readouterr()
     assert 'build succeeded with warnings' in out
     assert 'Build succeeded, but warnings failed the check' in err
-    assert ('WARNING    CMake Warning at component_validation.cmake:106 (message):' in err) == (not flags)
-    assert ('A private include directory belongs to another component.' in err) == (not flags)
-    assert ('Check the component dependency declaration.' in err) == (not flags)
-    assert ('CMakeLists.txt:78 (__component_validation_run_checks)' in err) == (not flags)
+    assert ('WARNING    CMake Deprecation Warning at component/CMakeLists.txt:1 (cmake_minimum_required):' in err) == (
+        not flags
+    )
+    assert ('Compatibility with CMake < 3.10 will be removed from a future version of CMake.' in err) == (not flags)
+    assert ('Update the VERSION argument <min> value.' in err) == (not flags)
+    assert ('CMakeLists.txt:78 (add_subdirectory)' in err) == (not flags)
     assert 'This warning was explicitly ignored.' not in err
     assert 'Last 25 lines' not in err
     assert 'Project build complete' not in err

@@ -543,7 +543,8 @@ class TestFailOnLogRegex:
 
         assert App.LOG_ERROR_WARNING_REGEX.pattern == (
             r'(?:error|warning):'
-            r'|^CMake (?:Deprecation |Internal )?(?:Warning|Error)(?: \([\w -]+\))?'
+            r'|(?!CMake (?:Deprecation )?Warning\b.* \(message\):$)'
+            r'^CMake (?:Deprecation |Internal )?(?:Warning|Error)(?: \([\w -]+\))?'
             r'(?: at .+:(?:\d+|DEFERRED)(?: \(\w+\))?| in .+)?:$'
         )
 

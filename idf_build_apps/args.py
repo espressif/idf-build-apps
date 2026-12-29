@@ -912,7 +912,8 @@ class BuildArguments(FindBuildArguments):
     fail_on_log_regex: t.Optional[str] = Field(
         description='Build fails when a line in the build output matches this regex pattern. '
         'If not set, the default pattern '
-        r'``(?:error|warning):|^CMake (?:Deprecation |Internal )?(?:Warning|Error)(?: \([\w -]+\))?'
+        r'``(?:error|warning):|(?!CMake (?:Deprecation )?Warning\b.* \(message\):$)'
+        r'^CMake (?:Deprecation |Internal )?(?:Warning|Error)(?: \([\w -]+\))?'
         r'(?: at .+:(?:\d+|DEFERRED)(?: \(\w+\))?| in .+)?:$`` '
         'with case-insensitive matching is used',
         default=None,

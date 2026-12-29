@@ -142,8 +142,12 @@ class App(BaseModel):
     # could be assigned later, used for filtering out apps by supported_targets
     MANIFEST: t.ClassVar[t.Optional[Manifest]] = None
     # This RE will match GCC errors and many other fatal build errors and warnings as well.
+    # Warnings a project prints with message() are left out, because projects use them for advice
+    # on builds that are expected to pass. Only the warnings CMake itself raises should fail a build.
     LOG_ERROR_WARNING_REGEX: t.ClassVar[t.Pattern] = re.compile(
-        rf'(?:error|warning):|{_CMAKE_DIAGNOSTIC_HEADER.pattern}',
+        r'(?:error|warning):'
+        r'|(?!CMake (?:Deprecation )?Warning\b.* \(message\):$)'
+        rf'{_CMAKE_DIAGNOSTIC_HEADER.pattern}',
         re.MULTILINE | re.IGNORECASE,
     )
     # Log this many trailing lines from a failed build log, also
