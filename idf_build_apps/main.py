@@ -10,6 +10,12 @@ import os
 import sys
 import textwrap
 import typing as t
+from concurrent.futures import FIRST_COMPLETED
+from concurrent.futures import Future
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import wait
+from contextlib import closing
+from contextvars import copy_context
 from pathlib import Path
 from time import perf_counter
 
@@ -104,6 +110,56 @@ def find_apps(
     return sorted(apps, key=lambda app: app._sort_key())
 
 
+def _build_paths(app: App, index: int) -> t.Tuple[t.Set[Path], t.Set[Path]]:
+    app = app.model_copy(update={'index': index})
+    paths = {
+        Path(path).resolve()
+        for path in (app.app_dir, app.work_dir, app.build_path, app.build_log_path, app.size_json_path)
+        if path is not None
+    }
+    return paths, {parent for path in paths for parent in path.parents}
+
+
+def _build_concurrently(
+    apps: t.Iterable[t.Tuple[int, App]],
+    build_app: t.Callable[[int, App], None],
+    max_workers: int,
+    keep_going: bool,
+) -> t.Generator[App, None, None]:
+    pending = {index: (app, *_build_paths(app, index)) for index, app in apps}
+    running: t.Dict[Future[None], t.Tuple[int, App, t.Set[Path], t.Set[Path]]] = {}
+    stop_starting = False
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        while running or (pending and not stop_starting):
+            if not stop_starting and len(running) < max_workers:
+                paths_in_use = {path for _, _, paths, _ in running.values() for path in paths}
+                parents_in_use = {parent for _, _, _, parents in running.values() for parent in parents}
+                started = []
+                for index, (app, paths, parents) in pending.items():
+                    if len(running) == max_workers:
+                        break
+                    if (
+                        paths.isdisjoint(paths_in_use)
+                        and paths.isdisjoint(parents_in_use)
+                        and parents.isdisjoint(paths_in_use)
+                    ):
+                        running[pool.submit(copy_context().run, build_app, index, app)] = (index, app, paths, parents)
+                        started.append(index)
+                    # Reserve blocked paths too, so overlapping apps build in input order.
+                    paths_in_use.update(paths)
+                    parents_in_use.update(parents)
+                for index in started:
+                    del pending[index]
+
+            done, _ = wait(running, return_when=FIRST_COMPLETED)
+            for future in sorted(done, key=lambda future: running[future][0]):
+                future.result()
+                _, app, _, _ = running.pop(future)
+                if app.build_status == BuildStatus.FAILED and not keep_going:
+                    stop_starting = True
+                yield app
+
+
 def build_apps(
     apps: t.Union[t.List[App], App, None] = None,
     *,
@@ -158,12 +214,11 @@ def build_apps(
         LOGGER.debug('Creating empty size info file: %s', build_arguments.collect_size_info)
         Path(build_arguments.collect_size_info).touch()
 
-    for i, app in enumerate(apps):
-        index = i + 1  # we use 1-based
-        if index < start or index > stop:
-            continue
+    selected = [(index, app) for index, app in enumerate(apps, 1) if start <= index <= stop]
+    concurrent = build_arguments.build_concurrency > 1 and not build_arguments.dry_run
+    workers = min(build_arguments.build_concurrency, len(selected))
 
-        # attrs
+    def build_app(index: int, app: App) -> None:
         app.dry_run = build_arguments.dry_run
         app.index = index
         app.verbose = build_arguments.build_verbose
@@ -179,42 +234,57 @@ def build_apps(
             modified_files=build_arguments.modified_files,
             check_app_dependencies=build_arguments.dependency_driven_build_enabled,
         )
-        test_suite.add_test_case(TestCase.from_app(app))
 
-        duration = format_duration(app._build_duration)
-        if app.build_comment:
-            LOGGER.info('  %s (%s, %s)', app.build_status.value, duration, app.build_comment)
-        else:
-            LOGGER.info('  %s (%s)', app.build_status.value, duration)
+    def build_sequentially() -> t.Generator[App, None, None]:
+        for index, app in selected:
+            build_app(index, app)
+            yield app
 
-        if build_arguments.collect_app_info:
-            with open(build_arguments.collect_app_info, 'a') as fw:
-                fw.write(app.to_json() + '\n')
-            LOGGER.debug('Recorded app info in file: %s', build_arguments.collect_app_info)
+    completed = (
+        _build_concurrently(selected, build_app, workers, build_arguments.keep_going)
+        if concurrent and workers
+        else build_sequentially()
+    )
+    with closing(completed):
+        for app in completed:
+            test_suite.add_test_case(TestCase.from_app(app))
 
-        if app.build_status == BuildStatus.FAILED:
-            if not build_arguments.keep_going:
-                LOGGER.error('  Build failed and keep_going=False, stopping build process')
-                return 1
+            duration = format_duration(app._build_duration)
+            if app.build_comment:
+                LOGGER.info('  %s (%s, %s)', app.build_status.value, duration, app.build_comment)
             else:
-                LOGGER.warning('  Build failed but keep_going=True, continuing with next app')
+                LOGGER.info('  %s (%s)', app.build_status.value, duration)
+
+            if build_arguments.collect_app_info:
+                with open(build_arguments.collect_app_info, 'a') as fw:
+                    fw.write(app.to_json() + '\n')
+                LOGGER.debug('Recorded app info in file: %s', build_arguments.collect_app_info)
+
+            if app.build_status == BuildStatus.FAILED:
+                if build_arguments.keep_going:
+                    LOGGER.warning('  Build failed but keep_going=True, continuing with next app')
+                elif not concurrent:
+                    LOGGER.error('  Build failed and keep_going=False, stopping build process')
+                    return 1
+                elif not exit_code:
+                    LOGGER.error('  Build failed and keep_going=False, finishing only builds already started')
                 exit_code = 1
-        elif app.build_status == BuildStatus.SUCCESS:
-            if build_arguments.collect_size_info and app.size_json_path:
-                if os.path.isfile(app.size_json_path):
-                    with open(build_arguments.collect_size_info, 'a') as fw:
-                        fw.write(
-                            json.dumps(
-                                {
-                                    'app_name': app.name,
-                                    'config_name': app.config_name,
-                                    'target': app.target,
-                                    'path': app.size_json_path,
-                                }
+            elif app.build_status == BuildStatus.SUCCESS:
+                if build_arguments.collect_size_info and app.size_json_path:
+                    if os.path.isfile(app.size_json_path):
+                        with open(build_arguments.collect_size_info, 'a') as fw:
+                            fw.write(
+                                json.dumps(
+                                    {
+                                        'app_name': app.name,
+                                        'config_name': app.config_name,
+                                        'target': app.target,
+                                        'path': app.size_json_path,
+                                    }
+                                )
+                                + '\n'
                             )
-                            + '\n'
-                        )
-                    LOGGER.debug('Recorded size info file path: %s', build_arguments.collect_size_info)
+                        LOGGER.debug('Recorded size info file path: %s', build_arguments.collect_size_info)
 
     if build_arguments.junitxml:
         TestReport([test_suite], build_arguments.junitxml).create_test_report()
