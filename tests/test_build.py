@@ -8,6 +8,9 @@ import subprocess
 import sys
 from copy import deepcopy
 from pathlib import Path
+from threading import Barrier
+from threading import Lock
+from threading import current_thread
 from typing import Literal
 from xml.etree import ElementTree
 
@@ -21,6 +24,156 @@ from idf_build_apps.app import CMakeApp
 from idf_build_apps.args import BuildArguments
 from idf_build_apps.constants import IDF_PATH
 from idf_build_apps.constants import BuildStatus
+from idf_build_apps.utils import BuildError
+
+
+@pytest.fixture
+def make_test_app(tmp_path):
+    def make_app(name, **kwargs):
+        path = tmp_path / name
+        path.mkdir(exist_ok=True)
+        return CMakeApp(str(path), 'esp32', **kwargs)
+
+    return make_app
+
+
+@pytest.mark.parametrize('kwargs', [{}, {'build_concurrency': 1}])
+def test_build_apps_runs_sequentially_by_default(make_test_app, monkeypatch, kwargs):
+    seen = []
+    caller = current_thread()
+
+    def build(app, **_):
+        assert current_thread() is caller
+        seen.append(app.name)
+        Path(app.build_log_path).touch()
+        if app.name == 'second':
+            raise BuildError('test build failure')
+        app.build_status = BuildStatus.SUCCESS
+
+    monkeypatch.setattr(CMakeApp, '_build', build)
+    apps = [make_test_app(name) for name in ('first', 'second', 'third')]
+
+    assert build_apps(apps, **kwargs) == 1
+    assert seen == ['first', 'second']
+    assert apps[0].build_status == BuildStatus.SUCCESS
+    assert apps[1].build_status == BuildStatus.FAILED
+    assert apps[2].index is None
+
+
+@pytest.mark.parametrize('shared_path', ['source', 'work', 'build', 'log'])
+def test_build_apps_overlaps_only_independent_paths(tmp_path, make_test_app, monkeypatch, shared_path):
+    if shared_path == 'source':
+        (tmp_path / 'first').mkdir()
+        (tmp_path / 'second').symlink_to(tmp_path / 'first', target_is_directory=True)
+
+    options = {
+        'source': {},
+        'work': {'work_dir': str(tmp_path / 'work')},
+        'build': {'build_dir': str(tmp_path / 'build')},
+        'log': {'build_log_filename': str(tmp_path / 'shared.log')},
+    }[shared_path]
+    apps = [
+        make_test_app('first', config_name='first', **options),
+        make_test_app('second', config_name='second', **options),
+        make_test_app('independent', config_name='independent'),
+    ]
+    overlap = Barrier(2, timeout=5)
+    lock = Lock()
+    active = set()
+    shared_order = []
+
+    def build(app, **_):
+        config = app.config_name
+        with lock:
+            if config != 'independent':
+                assert active.isdisjoint({'first', 'second'})
+                shared_order.append(config)
+            active.add(config)
+        try:
+            if config != 'second':
+                overlap.wait()
+            Path(app.build_log_path).touch()
+            app.build_status = BuildStatus.SUCCESS
+        finally:
+            with lock:
+                active.remove(config)
+
+    monkeypatch.setattr(CMakeApp, '_build', build)
+
+    assert build_apps(apps, build_concurrency=2) == 0
+    assert shared_order == ['first', 'second']
+    assert [app.build_status for app in apps] == [BuildStatus.SUCCESS] * 3
+
+
+@pytest.mark.parametrize('keep_going', [False, True])
+def test_concurrent_build_failure_reports_attempted_apps(make_test_app, monkeypatch, keep_going):
+    apps = [
+        make_test_app(name, config_name=config, build_dir='build_@w', size_json_filename='size.json', preserve=False)
+        for name, config in [('shared', 'fail'), ('independent', 'in-flight'), ('shared', 'pending')]
+    ]
+    overlap = Barrier(2, timeout=5)
+
+    def build(app, **_):
+        if app.config_name != 'pending':
+            overlap.wait()
+        Path(app.build_log_path).touch()
+        if app.config_name == 'fail':
+            raise BuildError('test build failure')
+        Path(app.build_path, 'artifact.bin').touch()
+        app.build_status = BuildStatus.SUCCESS
+
+    def generate_size(app):
+        Path(app.build_path, 'size.json').write_text('{"total": 42}')
+
+    monkeypatch.setattr(CMakeApp, '_build', build)
+    monkeypatch.setattr(CMakeApp, '_write_size_json', generate_size)
+
+    assert (
+        build_apps(
+            apps,
+            build_concurrency=2,
+            keep_going=keep_going,
+            junitxml='junit.xml',
+            collect_app_info='app-info.jsonl',
+            collect_size_info='size-info.jsonl',
+        )
+        == 1
+    )
+    expected_successes = {'in-flight', 'pending'} if keep_going else {'in-flight'}
+    suite = ElementTree.parse('junit.xml').find('testsuite')
+    assert suite is not None
+    assert suite.get('tests') == str(len(expected_successes))
+    assert suite.get('failures') == '1'
+    assert len(suite.findall('testcase')) == len(expected_successes) + 1
+    failure = suite.find('testcase/failure')
+    assert failure is not None
+    assert failure.get('message') == 'test build failure'
+
+    app_info = [json.loads(line) for line in Path('app-info.jsonl').read_text().splitlines()]
+    assert len(app_info) == len(expected_successes) + 1
+    assert {row['config_name']: row['build_status'] for row in app_info} == {
+        'fail': BuildStatus.FAILED.value,
+        **dict.fromkeys(expected_successes, BuildStatus.SUCCESS.value),
+    }
+    sizes = [json.loads(line) for line in Path('size-info.jsonl').read_text().splitlines()]
+    assert len(sizes) == len(expected_successes)
+    assert {row['config_name'] for row in sizes} == expected_successes
+    for row in sizes:
+        path = Path(row['path'])
+        assert json.loads(path.read_text()) == {'total': 42}
+        assert not path.with_name('artifact.bin').exists()
+
+
+def test_concurrent_build_honors_sharding(make_test_app, monkeypatch):
+    def build(app, **_):
+        Path(app.build_log_path).touch()
+        app.build_status = BuildStatus.SUCCESS
+
+    monkeypatch.setattr(CMakeApp, '_build', build)
+    apps = [make_test_app(name) for name in ('first', 'second', 'third', 'fourth')]
+
+    assert build_apps(apps, build_concurrency=2, parallel_count=2, parallel_index=2) == 0
+    assert [app.index for app in apps] == [None, None, 3, 4]
 
 
 @pytest.mark.skipif(not shutil.which('idf.py'), reason='idf.py not found')

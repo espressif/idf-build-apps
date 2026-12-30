@@ -10,7 +10,7 @@ This page explains the process of build apps, and how to use the ``idf-build-app
 
 .. note::
 
-   For detailed list of arguments, please refer to the :class:`~idf_build_apps.args.FindArguments` reference.
+   For detailed list of arguments, please refer to the :class:`~idf_build_apps.args.BuildArguments` reference.
 
 *************************
  Basic ``build`` Command
@@ -19,6 +19,22 @@ This page explains the process of build apps, and how to use the ``idf-build-app
 .. code:: shell
 
    idf-build-apps build
+
+****************************
+ Building Apps Concurrently
+****************************
+
+Use ``--build-concurrency`` (``build_concurrency`` in configuration or in :func:`~idf_build_apps.main.build_apps`) to set the maximum number of apps built at once in one invocation. The default is ``1``. If you also use ``--parallel-count`` and ``--parallel-index``, concurrency applies only within the selected shard.
+
+.. code:: shell
+
+   idf-build-apps build --build-concurrency 4 --keep-going
+
+Apps that share a source directory (including different configurations or targets) or overlap in their work or output paths build one at a time. Use distinct build directories if you want to retain each app's artifacts. Dry runs remain sequential. Custom app implementations should not change the process's working directory or environment while building concurrently.
+
+Concurrent builds can interleave console output; per-app log files still receive only their own output. Without ``--keep-going``, a failed build stops new apps from starting, but builds already started finish and are included in the reports. The command returns a nonzero exit code if any app fails.
+
+``--build-concurrency`` limits the number of apps that build at once, not the number of jobs within each app. To limit CPU usage, set ``IDF_PY_BUILD_JOBS`` in the environment when using a version of ESP-IDF that supports it; otherwise ``idf.py`` uses the build tool's defaults. Legacy Make apps retain their existing CPU-count-based ``-j`` setting.
 
 *****************************
  ``build`` With Placeholders

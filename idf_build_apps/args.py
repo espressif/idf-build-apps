@@ -847,6 +847,14 @@ class BuildArguments(FindBuildArguments):
         'and the current run will build the parallel_index-th part',
         default=1,
     )
+    build_concurrency: Annotated[
+        int,
+        CliOption(type=int),
+    ] = Field(
+        description='Maximum number of apps to build at once within the current shard',
+        default=1,
+        ge=1,
+    )
     dry_run: Annotated[
         bool,
         CliOption(
@@ -862,7 +870,7 @@ class BuildArguments(FindBuildArguments):
             action='store_true',
         ),
     ] = Field(
-        description='Continue building the next app when the current build fails',
+        description='Start more app builds after a failure instead of only finishing builds already running',
         default=False,
     )
     no_preserve: Annotated[

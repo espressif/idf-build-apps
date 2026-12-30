@@ -12,6 +12,7 @@ import sys
 import typing as t
 from copy import deepcopy
 from pathlib import Path
+from threading import Lock
 
 from packaging.version import Version
 from pydantic import BaseModel as _BaseModel
@@ -20,6 +21,7 @@ from .log import is_colored
 from .log import strip_ansi
 
 LOGGER = logging.getLogger(__name__)
+_SUBPROCESS_STDOUT_LOCK = Lock()
 
 
 class ConfigRule:
@@ -191,7 +193,8 @@ def subprocess_run(
                     line = line.decode('utf-8')
 
                 if log_terminal:
-                    sys.stdout.write(line if colored else strip_ansi(line))
+                    with _SUBPROCESS_STDOUT_LOCK:
+                        sys.stdout.write(line if colored else strip_ansi(line))
 
                 if fs:
                     fs.write(line)
